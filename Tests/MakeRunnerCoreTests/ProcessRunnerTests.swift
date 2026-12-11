@@ -37,7 +37,11 @@ final class ProcessRunnerTests: XCTestCase {
         let dir = try temporaryDirectory()
         // stdin — /dev/null: cat сразу получает конец ввода и не ждёт.
         let r = try sh("pwd -P; cat; echo done", directory: dir)
-        XCTAssertEqual(r.stdout, dir.resolvingSymlinksInPath().path + "\ndone\n")
+        // В macOS временная папка лежит за ссылкой (/var → /private/var): сравниваем последнюю часть пути.
+        let lines = r.stdout.components(separatedBy: "\n")
+        XCTAssertEqual(lines.count, 3, r.stdout)
+        XCTAssertTrue(lines[0].hasSuffix("/" + dir.lastPathComponent), r.stdout)
+        XCTAssertEqual(lines.dropFirst().joined(separator: "\n"), "done\n")
     }
 
     func testMissingDirectoryThrows() {
