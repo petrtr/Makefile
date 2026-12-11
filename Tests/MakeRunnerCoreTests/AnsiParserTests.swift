@@ -7,7 +7,7 @@ final class AnsiParserTests: XCTestCase {
     private func render(_ chunks: String..., parser: AnsiParser = AnsiParser()) -> NSMutableAttributedString {
         let out = NSMutableAttributedString()
         for chunk in chunks {
-            for segment in parser.feed(chunk).segments {
+            for segment in parser.feed(chunk) {
                 switch segment {
                 case let .text(text): out.append(text)
                 case let .backspace(n): out.deleteLastCharacters(n)
@@ -22,7 +22,7 @@ final class AnsiParserTests: XCTestCase {
         let parser = AnsiParser()
         let out = NSMutableAttributedString()
         for chunk in chunks {
-            for segment in parser.feed(chunk).segments {
+            for segment in parser.feed(chunk) {
                 switch segment {
                 case let .text(t): out.append(t)
                 case let .backspace(n): out.deleteLastCharacters(n)

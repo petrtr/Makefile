@@ -25,7 +25,9 @@ public enum DatabaseMerge {
                 }
                 // Цель, упомянутая только в `.PHONY`, make тоже печатает, но без рецепта и зависимостей.
                 let makeHasRule = !entry.recipe.isEmpty || !entry.dependencies.isEmpty || entry.sourceFile != nil
-                let textHasRule = !target.recipe.isEmpty || !target.dependencies.isEmpty
+                // Зависимости с `$` могут раскрыться в пустоту (`all: $(EMPTY)`): тогда make печатает
+                // цель без зависимостей, хотя правило активно.
+                let textHasRule = !target.recipe.isEmpty || target.dependencies.contains { !$0.contains("$") }
                 if textHasRule && !makeHasRule { parsed.targets[i].unknownToMake = true }
             }
         }

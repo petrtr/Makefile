@@ -88,13 +88,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         let running = RunSession.alive.values
         guard !running.isEmpty else { return .terminateNow }
-        let names = running.map(\.target).sorted().joined(separator: ", ")
+        let names = running.map(\.title).sorted().joined(separator: ", ")
         let alert = NSAlert()
         alert.messageText = L("Остановить запущенные команды и выйти?")
         alert.informativeText = L("Ещё работают: %@.", names)
         alert.addButton(withTitle: L("Остановить и выйти"))
         alert.addButton(withTitle: L("Отмена"))
-        return alert.runModal() == .alertFirstButtonReturn ? .terminateNow : .terminateCancel
+        guard alert.runModal() == .alertFirstButtonReturn else { return .terminateCancel }
+        // Ждём до 3 секунд, пока команды завершатся по SIGTERM, остальных добиваем SIGKILL.
+        let sessions = Array(running)
+        sessions.forEach { $0.beginTermination() }
+        Self.finishTermination(sessions, deadline: Date().addingTimeInterval(3))
+        return .terminateLater
+    }
+
+    @MainActor
+    private static func finishTermination(_ sessions: [RunSession], deadline: Date) {
+        Task { @MainActor in
+            while Date() < deadline && sessions.contains(where: { $0.isGroupAlive }) {
+                try? await Task.sleep(nanoseconds: 100_000_000)
+            }
+            sessions.forEach { $0.killNow() }
+            NSApp.reply(toApplicationShouldTerminate: true)
+        }
     }
 
     func applicationWillTerminate(_ notification: Notification) {

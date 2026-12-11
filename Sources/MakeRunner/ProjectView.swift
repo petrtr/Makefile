@@ -35,7 +35,9 @@ struct ProjectView: View {
                 VStack(spacing: 0) {
                     Group {
                         if let name = selection, name != Self.overviewTag, let target = project.target(named: name) {
+                            // Своё состояние у каждой цели: набранная, но не добавленная переменная не переезжает.
                             TargetDetailView(project: project, target: target) { project.selection = $0 }
+                                .id(target.name)
                         } else {
                             ProjectOverview(project: project)
                         }

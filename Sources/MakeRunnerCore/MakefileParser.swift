@@ -6,12 +6,12 @@ import Foundation
 public enum MakefileParser {
 
     private static let variableRegex = try! NSRegularExpression(
-        pattern: #"^(?:(?:export|override|private)\s+)*([A-Za-z_][A-Za-z0-9_.\-]*)\s*(\?=|::=|:=|\+=|!=|=)\s*(.*)$"#)
+        pattern: #"^(?:(?:export|override|private)\s+)*([A-Za-z_][A-Za-z0-9_.\-]*)\s*(\?=|:::=|::=|:=|\+=|!=|=)\s*(.*)$"#)
 
     /// Правая часть правила вида `target: VAR = value`: переменная для цели, а не зависимости.
     /// Общая для разбора текста и базы make.
     static let targetVariableRegex = try! NSRegularExpression(
-        pattern: #"^\s*(?:(?:export|override|private)\s+)*[A-Za-z_][A-Za-z0-9_.\-]*\s*(?:\?=|::=|:=|\+=|!=|=)"#)
+        pattern: #"^\s*(?:(?:export|override|private)\s+)*[A-Za-z_][A-Za-z0-9_.\-]*\s*(?:\?=|:::=|::=|:=|\+=|!=|=)"#)
 
     private static let defaultGoalRegex = try! NSRegularExpression(
         pattern: #"^(?:override\s+)?\.DEFAULT_GOAL\s*(?::=|::=|\?=|=)\s*([^\s#]+)"#)
@@ -327,15 +327,18 @@ public enum MakefileParser {
             case "(", "{": depth += 1
             case ")", "}": depth = max(0, depth - 1)
             case "#" where depth == 0: return nil
+            // `=` раньше двоеточия — присваивание, в том числе с вычисляемым именем:
+            // `$(PKG)_SITE = http://…`, `X += a:b`.
+            case "=" where depth == 0: return nil
             case ":" where depth == 0:
-                let next = s.index(after: i)
-                if next < s.endIndex {
-                    if s[next] == "=" { return nil }
-                    if s[next] == ":" {
-                        let after = s.index(after: next)
-                        if after < s.endIndex && s[after] == "=" { return nil }
-                    }
+                // `:=`, `::=`, `:::=` — присваивание; `::` без `=` — правило с двойным двоеточием.
+                var next = s.index(after: i)
+                var colons = 1
+                while next < s.endIndex && s[next] == ":" && colons < 3 {
+                    colons += 1
+                    next = s.index(after: next)
                 }
+                if next < s.endIndex && s[next] == "=" { return nil }
                 return i
             default: break
             }
@@ -426,6 +429,7 @@ public enum MakefileParser {
     public static func isUserTarget(_ name: String) -> Bool {
         !name.isEmpty && !isSpecialOrSuffixRule(name) && !name.hasPrefix("-") && name != "&"
             && !name.contains("%") && !name.contains("$") && !name.contains("(") && !name.contains(")")
+            && !name.contains("=")      // `make a=b` — это переменная, а не цель
     }
 
     private static let specialTargets: Set<String> = [

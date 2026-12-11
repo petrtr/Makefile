@@ -30,6 +30,14 @@ final class NavigationTests: XCTestCase {
         XCTAssertEqual((text as NSString).substring(with: r.range), "src/a.c:3")
     }
 
+    /// Длинное «слово» со знаками `+` разбирается быстро (раньше — квадратично).
+    func testLongWordWithPlusIsFast() {
+        let text = String(repeating: "ab+", count: 20_000) + " src/main.c:3"
+        let start = Date()
+        XCTAssertEqual(FileReferenceFinder.references(in: text).map(\.path), ["src/main.c"])
+        XCTAssertLessThan(Date().timeIntervalSince(start), 2)
+    }
+
     func testResolve() {
         let dir = URL(fileURLWithPath: "/tmp/project")
         XCTAssertEqual(FileReferenceFinder.resolve("src/a.c", relativeTo: dir).path, "/tmp/project/src/a.c")

@@ -336,4 +336,23 @@ final class MakefileParserTests: XCTestCase {
         let colon = MakefileParser.topLevelColon(in: s)
         XCTAssertEqual(colon.map { String(s[..<$0]) }, "$(patsubst %.c,%.o,$(SRCS:.c=.o))")
     }
+
+    /// Присваивание с вычисляемым именем и двоеточием в значении, `:::=` — не правила.
+    func testComputedAssignmentsAreNotRules() {
+        let p = MakefileParser.parse("""
+        $(PKG)_SITE = http://example.com/downloads
+        IMAGE_$(ENV) = registry/app:latest
+        LIST += a:b
+        FOO :::= bar
+        all: ## Цель по умолчанию
+        \t@echo all
+        a::
+        \t@echo a
+        """)
+        XCTAssertEqual(p.targets.map(\.name), ["all", "a"])
+        XCTAssertEqual(p.defaultGoal, "all")
+        XCTAssertTrue(p.variables.contains { $0.name == "FOO" && $0.op == ":::=" && $0.value == "bar" })
+        XCTAssertNil(MakefileParser.topLevelColon(in: "A :::= b"))
+        XCTAssertFalse(MakefileParser.isUserTarget("x/y=z"))
+    }
 }

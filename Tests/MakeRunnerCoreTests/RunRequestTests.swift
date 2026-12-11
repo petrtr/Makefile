@@ -152,12 +152,48 @@ final class RunRequestTests: XCTestCase {
     }
 
     func testSecretVariableNames() {
-        for name in ["TOKEN", "GITHUB_TOKEN", "db-password", "AWS_SECRET_ACCESS_KEY", "api.key", "NPM_AUTH", "Passwd"] {
+        for name in ["TOKEN", "GITHUB_TOKEN", "db-password", "AWS_SECRET_ACCESS_KEY", "api.key", "NPM_AUTH", "Passwd",
+                     "authToken", "apiToken", "dbPassword", "clientSecret", "accessKey", "apiKey", "DBPASSWORD",
+                     "AUTHTOKEN", "MyApiKey"] {
             XCTAssertTrue(RunRequest.isSecretVariable(name), name)
         }
-        for name in ["PORT", "TOKENIZER", "KEYBOARD", "MONKEY", "PWD", "CC"] {
+        for name in ["PORT", "TOKENIZER", "KEYBOARD", "MONKEY", "PWD", "CC", "BYPASS", "keyboardLayout"] {
             XCTAssertFalse(RunRequest.isSecretVariable(name), name)
         }
+    }
+
+    /// Для уведомлений и журналов значения секретов заменяются на «•••».
+    func testRedactingSecrets() {
+        let request = RunRequest(targets: ["deploy"], variables: [
+            VariableOverride(name: "ENV", value: "prod"),
+            VariableOverride(name: "authToken", value: "s3cr3t"),
+            VariableOverride(name: "API_KEY", value: ""),
+        ])
+        XCTAssertEqual(request.redactingSecrets.displayCommand, "make ENV=prod 'authToken=•••' API_KEY= deploy")
+    }
+
+    /// Записи старых версий с открытыми значениями вычищаются при чтении; нечитаемая запись
+    /// не обнуляет историю; у параметров без новых полей берутся значения по умолчанию.
+    func testOldMemoryIsScrubbedAndReadLeniently() throws {
+        let json = #"""
+        {"favorites": ["build"],
+         "lastRequests": {"serve": {"targets": ["serve"]}},
+         "history": [
+           {"id": "6F9619FF-8B86-D011-B42D-00C04FC964FF", "startedAt": 0, "duration": 1,
+            "outcome": {"succeeded": {}},
+            "request": {"targets": ["deploy"], "variables": [{"name": "dbPassword", "value": "p4ss"}],
+                        "alwaysMake": false, "keepGoing": false}},
+           {"broken": true}
+         ]}
+        """#
+        let memory = try JSONDecoder().decode(ProjectMemory.self, from: Data(json.utf8))
+        XCTAssertEqual(memory.favorites, ["build"])
+        XCTAssertEqual(memory.lastRequests["serve"], RunRequest(target: "serve"))
+        XCTAssertEqual(memory.history.count, 1)
+        XCTAssertEqual(memory.history[0].request.value(for: "dbPassword"), "")
+        XCTAssertEqual(memory.history[0].redactedVariables, ["dbPassword"])
+        let saved = String(decoding: try JSONEncoder().encode(memory), as: UTF8.self)
+        XCTAssertFalse(saved.contains("p4ss"))
     }
 
     /// Значения секретов не попадают в историю; повтор берёт их из текущих параметров.

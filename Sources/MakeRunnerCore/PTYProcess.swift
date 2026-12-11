@@ -29,6 +29,8 @@ public final class PTYProcess: @unchecked Sendable {
     private var readSource: DispatchSourceRead?
     /// Статус процесса забран (waitpid): с этого момента его pid может достаться другому процессу.
     private var reaped = false
+    /// Группа исчезла после сбора статуса: её номер мог достаться другим процессам.
+    private var groupGone = false
 
     /// Запускает `executable` с аргументами (`arguments[0]` — имя программы, как в argv).
     public init(executable: String, arguments: [String], environment: [String: String],
@@ -175,12 +177,22 @@ public final class PTYProcess: @unchecked Sendable {
         defer { lock.unlock() }
         // Группы ещё нет (процесс только что запущен и не успел стать её лидером) — сигнал самому процессу,
         // но только пока его статус не забран: после этого pid мог достаться чужому процессу.
-        if kill(-pid, signal) != 0 && errno == ESRCH && !reaped { kill(pid, signal) }
+        guard !groupGone else { return }
+        if kill(-pid, signal) != 0 && errno == ESRCH {
+            if reaped { groupGone = true } else { kill(pid, signal) }
+        }
     }
 
     /// Живы ли ещё процессы группы (в том числе фоновые, оставшиеся после выхода главного).
     public var isGroupAlive: Bool {
-        kill(-pid, 0) == 0 || errno == EPERM
+        lock.lock()
+        defer { lock.unlock() }
+        guard !groupGone else { return false }
+        if kill(-pid, 0) == 0 || errno == EPERM { return true }
+        // Группа опустела после того, как статус забран: её номер свободен и может достаться
+        // чужой группе. Больше её не проверяем и сигналов не шлём.
+        if errno == ESRCH && reaped { groupGone = true }
+        return false
     }
 
     /// Закрывает терминал; оставшиеся процессы получают SIGHUP.

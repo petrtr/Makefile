@@ -76,11 +76,11 @@
 "Чтобы их показать, нужно, чтобы make прочитал Makefile. При этом выполняются команды $(shell …) и правила, пересобирающие подключаемые файлы. Разрешайте это только для Makefile, которому доверяете. Доверие запоминается для этого пути: если файл потом изменится (git pull, другая ветка), make прочитает уже новую версию. Отозвать доверие можно в настройках." = "To show them, make has to read the Makefile. That runs its $(shell …) commands and the rules that rebuild included files. Only allow this for a Makefile you trust. Trust is remembered for this path: if the file changes later (git pull, another branch), make reads the new version. You can revoke trust in Settings.";
 "Доверять и загрузить" = "Trust and Load";
 "Разделитель панели вывода" = "Output panel divider";
-"Запустить цели по очереди" = "Run the targets one after another";
+"Запустить цели по очереди, без параметров" = "Run the targets one after another, without parameters";
 "Цель для запуска (несколько — через пробел)" = "Target to run (separate several with spaces)";
 "Цель для запуска" = "Target to run";
 "Нет подходящих целей" = "No matching targets";
-"↑ ↓ — выбрать, Enter — запустить, щелчок — любую. Параметры целей учитываются." = "↑ ↓ to choose, Enter to run, click any. Target parameters apply.";
+"↑ ↓ — выбрать, Enter — запустить, щелчок — любую. У одной цели учитываются её параметры." = "↑ ↓ to choose, Enter to run, click any. A single target runs with its parameters.";
 "Выбрать запуск" = "Choose a run";
 "Стоп" = "Stop";
 "Остановить, как Ctrl+C (⌘.)" = "Stop, like Ctrl+C (⌘.)";

@@ -49,7 +49,9 @@ public enum MakeDatabase {
         // `:` как цель — пустой «вопрос», чтобы make не проверял цель по умолчанию.
         let r: ProcessResult
         do {
-            r = try await ProcessRunner.make(["-prq", ":"], makefile: makefile, timeout: 8)
+            // Сообщения make — по-английски: по ним разбирается вывод.
+            r = try await ProcessRunner.make(["-prq", ":"], makefile: makefile, timeout: 8,
+                                             environment: ProcessRunner.englishMessages(ShellEnvironment.environment))
         } catch {
             return Result(error: L("Не удалось запустить make: %@", error.localizedDescription))
         }
@@ -58,8 +60,22 @@ public enum MakeDatabase {
         if !r.stdout.contains("# Files") {
             let message = r.stderr.trimmingCharacters(in: .whitespacesAndNewlines)
             result.error = message.isEmpty ? L("make не вернул список целей") : String(message.prefix(600))
+        } else if let message = readError(stderr: r.stderr) {
+            // При ошибке чтения ($(error …), синтаксис) make всё равно печатает базу — ту часть, что успел
+            // прочитать. Без ошибки цели после неё выглядели бы «неактивными».
+            result.error = String(message.prefix(600))
         }
         return result
+    }
+
+    /// Ошибка чтения Makefile из stderr `make -prq :` или nil. Ожидаемая ошибка
+    /// `No rule to make target ':'` ошибкой не считается.
+    public static func readError(stderr: String) -> String? {
+        let errors = stderr.components(separatedBy: "\n").filter { line in
+            line.contains("*** ") && !line.contains("No rule to make target")
+        }
+        guard !errors.isEmpty else { return nil }
+        return errors.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     public static func parse(_ output: String) -> Result {

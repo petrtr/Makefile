@@ -105,27 +105,45 @@ public enum ShellEnvironment {
 
     /// Всё окружение из `$SHELL -l -i`. Метки защищают от баннеров и прочего вывода из rc-файлов.
     private static func captureFullEnvironment(shell: String, base: [String: String]) -> [String: String]? {
-        let script = #"printf '\n__MR_ENV__\n'; /usr/bin/env; printf '\n__MR_END__\n'"#
+        // `env -0` разделяет переменные нулевым байтом: значения с переводом строки и функции bash
+        // (`BASH_FUNC_x%%=() {…}`) не путаются. Если `-0` не поддерживается — обычный вывод по строкам.
+        let script = #"printf '\n__MR_ENV__\n'; /usr/bin/env -0 2>/dev/null || /usr/bin/env; printf '\n__MR_END__\n'"#
         guard let r = try? ProcessRunner.runSync(
                 executable: shell, arguments: ["-l", "-i", "-c", script],
                 directory: nil, environment: base, timeout: 6),
               !r.timedOut,
               let body = between(r.stdout, "__MR_ENV__\n", "\n__MR_END__") else { return nil }
 
+        let result = parseEnvOutput(body)
+        return result["PATH"] == nil ? nil : result
+    }
+
+    /// Разбор вывода `env -0` (переменные через нулевой байт) или `env` (по строкам).
+    /// По строкам: новая переменная — строка с непустым именем без пробелов до `=`, остальные строки —
+    /// продолжение значения предыдущей.
+    public static func parseEnvOutput(_ body: String) -> [String: String] {
         var result: [String: String] = [:]
+        if body.contains("\0") {
+            for item in body.split(separator: "\0", omittingEmptySubsequences: true) {
+                guard let eq = item.firstIndex(of: "="), eq != item.startIndex else { continue }
+                result[String(item[..<eq])] = String(item[item.index(after: eq)...])
+            }
+            return result
+        }
         var lastKey: String?
-        for line in body.components(separatedBy: "\n") {
+        // `env` заканчивает вывод переводом строки: он не часть значения последней переменной.
+        let text = body.hasSuffix("\n") ? String(body.dropLast()) : body
+        for line in text.components(separatedBy: "\n") {
             if let eq = line.firstIndex(of: "="), eq != line.startIndex,
-               line[..<eq].allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" }) {
+               !line[..<eq].contains(where: { $0.isWhitespace }) {
                 let key = String(line[..<eq])
                 result[key] = String(line[line.index(after: eq)...])
                 lastKey = key
             } else if let key = lastKey {
-                // Значение с переводом строки.
                 result[key, default: ""] += "\n" + line
             }
         }
-        return result["PATH"] == nil ? nil : result
+        return result
     }
 
     /// Только PATH из `$SHELL -l` (без .zshrc), если интерактивная оболочка не ответила.
@@ -275,13 +293,13 @@ public enum ProcessRunner {
 
     /// Асинхронная обёртка: ждёт на отдельной очереди, не занимая пул потоков Swift Concurrency.
     public static func run(executable: String, arguments: [String], directory: URL?,
-                    timeout: TimeInterval) async throws -> ProcessResult {
+                    environment: [String: String]? = nil, timeout: TimeInterval) async throws -> ProcessResult {
         try await withCheckedThrowingContinuation { continuation in
             DispatchQueue.global(qos: .userInitiated).async {
                 do {
                     continuation.resume(returning: try runSync(
                         executable: executable, arguments: arguments,
-                        directory: directory, timeout: timeout))
+                        directory: directory, environment: environment, timeout: timeout))
                 } catch {
                     continuation.resume(throwing: error)
                 }
@@ -290,11 +308,25 @@ public enum ProcessRunner {
     }
 
     /// `make -f <file> <args>` в папке Makefile.
-    public static func make(_ arguments: [String], makefile: URL, timeout: TimeInterval = 10) async throws -> ProcessResult {
+    /// `environment` — nil: окружение оболочки пользователя.
+    public static func make(_ arguments: [String], makefile: URL, timeout: TimeInterval = 10,
+                            environment: [String: String]? = nil) async throws -> ProcessResult {
         try await run(
             executable: "/usr/bin/env",
             arguments: ["make", "-f", makefile.lastPathComponent] + arguments,
             directory: makefile.deletingLastPathComponent(),
+            environment: environment,
             timeout: timeout)
+    }
+
+    /// Окружение, в котором сообщения программ — по-английски (`LC_MESSAGES=C`), а кодировка — прежняя.
+    /// Нужно там, где вывод разбирается: make, собранный с переводами, печатает `# Files` по-русски.
+    public static func englishMessages(_ environment: [String: String]) -> [String: String] {
+        var env = environment
+        // LC_ALL перекрывает LC_MESSAGES: переносим его в LC_CTYPE, чтобы не потерять UTF-8.
+        if let all = env.removeValue(forKey: "LC_ALL"), env["LC_CTYPE"] == nil { env["LC_CTYPE"] = all }
+        env["LANGUAGE"] = nil
+        env["LC_MESSAGES"] = "C"
+        return env
     }
 }

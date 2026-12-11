@@ -17,10 +17,6 @@ public final class AnsiParser {
         case clearLine
     }
 
-    public struct Output {
-        public var segments: [Segment] = []
-    }
-
     private var foreground: NSColor?
     private var background: NSColor?
     private var bold = false
@@ -60,30 +56,30 @@ public final class AnsiParser {
     /// Незавершённая последовательность длиннее этого считается мусором.
     private static let maxPending = 4096
 
-    public func feed(_ text: String) -> Output {
-        var result = Output()
+    public func feed(_ text: String) -> [Segment] {
+        var result: [Segment] = []
         let s = pending + text
         pending = ""
         var buffer = ""
 
         func flush() {
             guard !buffer.isEmpty else { return }
-            result.segments.append(.text(NSAttributedString(string: buffer, attributes: attributes())))
+            result.append(.text(NSAttributedString(string: buffer, attributes: attributes())))
             buffer = ""
         }
 
         func clearLine() {
             flush()
-            result.segments.append(.clearLine)
+            result.append(.clearLine)
         }
 
         func backspace() {
             if !buffer.isEmpty {
                 buffer.removeLast()
-            } else if case let .backspace(n)? = result.segments.last {
-                result.segments[result.segments.count - 1] = .backspace(n + 1)
+            } else if case let .backspace(n)? = result.last {
+                result[result.count - 1] = .backspace(n + 1)
             } else {
-                result.segments.append(.backspace(1))
+                result.append(.backspace(1))
             }
         }
 

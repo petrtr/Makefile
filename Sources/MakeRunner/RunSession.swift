@@ -170,10 +170,13 @@ final class RunSession: ObservableObject, Identifiable, @unchecked Sendable {
     let request: RunRequest
     /// Главная цель запуска.
     var target: String { request.primaryTarget }
+    /// Подпись запуска: все цели (`clean build`); без целей — `make`.
+    var title: String { request.targets.isEmpty ? "make" : request.targets.joined(separator: " ") }
     let makefile: URL
     let startedAt = Date()
-    /// Ширина терминала в символах при старте; дальше её меняет окно вывода через `resize`.
-    private let initialColumns: Int
+    /// Ширина терминала в символах. Окно вывода меняет её через `resize` и до появления процесса:
+    /// раскладка окна может пройти раньше запуска.
+    private var columns: Int
     /// Ставить ли фокус в поле ответа при старте (только для явного запуска кнопкой).
     var focusInputOnStart = false
 
@@ -212,6 +215,8 @@ final class RunSession: ObservableObject, Identifiable, @unchecked Sendable {
 
     /// Команда в том виде, как её набрал бы человек.
     var commandLine: String { request.displayCommand }
+    /// Команда со скрытыми значениями секретов (`API_TOKEN=•••`): для уведомлений, подсказок и журналов.
+    var redactedCommandLine: String { request.redactingSecrets.displayCommand }
 
     /// Вызывается один раз, когда запуск завершился (для истории).
     var onFinish: ((RunSession) -> Void)?
@@ -219,7 +224,7 @@ final class RunSession: ObservableObject, Identifiable, @unchecked Sendable {
     init(request: RunRequest, makefile: URL, columns: Int = 120) {
         self.request = request
         self.makefile = makefile
-        self.initialColumns = columns
+        self.columns = max(40, columns)
         self.output = RunOutput()
         self.linker = FileLinker(baseDirectory: makefile.deletingLastPathComponent())
     }
@@ -263,7 +268,7 @@ final class RunSession: ObservableObject, Identifiable, @unchecked Sendable {
                 arguments: ["env", "make", "-f", makefile.lastPathComponent] + request.makeArguments,
                 environment: env,
                 directory: directory,
-                columns: max(40, initialColumns), rows: Self.terminalRows)
+                columns: columns, rows: Self.terminalRows)
         } catch {
             finish(.failed(L("Не удалось запустить make: %@", error.localizedDescription)))
             return
@@ -308,6 +313,23 @@ final class RunSession: ObservableObject, Identifiable, @unchecked Sendable {
         }
     }
 
+    /// Начать завершение при выходе из приложения: SIGHUP и SIGTERM группе процессов.
+    func beginTermination() {
+        guard let pty else { return }
+        pty.signalGroup(SIGHUP)
+        pty.signalGroup(SIGTERM)
+    }
+
+    /// Остались ли живые процессы запуска.
+    var isGroupAlive: Bool { pty?.isGroupAlive ?? false }
+
+    /// Добить оставшиеся процессы: SIGKILL группе и закрытие терминала (SIGHUP от ядра — и чужим, под sudo).
+    func killNow() {
+        guard let pty else { return }
+        pty.signalGroup(SIGKILL)
+        pty.closeTerminal()
+    }
+
     /// Немедленно завершить (при выходе из приложения).
     func terminateNow() {
         guard let pty else { return }
@@ -319,7 +341,8 @@ final class RunSession: ObservableObject, Identifiable, @unchecked Sendable {
     /// Новая ширина окна вывода: программы получают SIGWINCH.
     func resize(columns: Int) {
         guard state.isActive else { return }
-        pty?.resize(columns: max(40, columns), rows: Self.terminalRows)
+        self.columns = max(40, columns)
+        pty?.resize(columns: self.columns, rows: Self.terminalRows)
     }
 
     /// Отправить строку ответа, как если бы её набрали в терминале.
@@ -353,14 +376,14 @@ final class RunSession: ObservableObject, Identifiable, @unchecked Sendable {
         var segments: [AnsiParser.Segment] = []
         if data.isEmpty {
             if !undecoded.isEmpty {
-                segments = ansi.feed(String(decoding: undecoded, as: UTF8.self)).segments
+                segments = ansi.feed(String(decoding: undecoded, as: UTF8.self))
                 undecoded = Data()
             }
         } else {
             undecoded.append(data)
             let (text, tail) = Self.splitUTF8(undecoded)
             undecoded = tail
-            segments = ansi.feed(text).segments
+            segments = ansi.feed(text)
         }
         segments = segments.map { segment in
             if case let .text(text) = segment { return .text(linker.link(text)) }
