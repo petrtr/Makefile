@@ -1,4 +1,5 @@
 import AppKit
+import MakeRunnerCore
 import SwiftUI
 
 /// Панель вывода внизу окна: выбор запуска, статус, вывод, поле ввода.

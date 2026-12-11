@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import MakeRunnerCore
 import UniformTypeIdentifiers
 
 /// Состояние пробного прогона `make -n` для цели.

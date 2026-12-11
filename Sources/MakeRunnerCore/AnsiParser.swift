@@ -7,9 +7,9 @@ import AppKit
 /// свою строку, а не склеиваются в одну. Прочие управляющие последовательности отбрасываются.
 /// Состояние хранится между кусками вывода, поэтому разрезанные последовательности не ломаются.
 /// Используется из одного потока за раз.
-final class AnsiParser {
+public final class AnsiParser {
     /// Что сделать с уже показанным выводом.
-    enum Segment {
+    public enum Segment {
         case text(NSAttributedString)
         /// Стереть столько символов с конца (Backspace терминала).
         case backspace(Int)
@@ -17,10 +17,10 @@ final class AnsiParser {
         case clearLine
     }
 
-    struct Output {
-        var segments: [Segment] = []
+    public struct Output {
+        public var segments: [Segment] = []
         /// Код завершения make, переданный обёрткой запуска служебной последовательностью.
-        var exitCode: Int32?
+        public var exitCode: Int32?
     }
 
     private var foreground: NSColor?
@@ -35,13 +35,15 @@ final class AnsiParser {
     private var pendingCR = false
     private var pending = ""
 
-    static let font = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
-    static let boldFont = NSFont.monospacedSystemFont(ofSize: 12, weight: .bold)
-    static let italicFont = NSFont(descriptor: font.fontDescriptor.withSymbolicTraits(.italic), size: 12) ?? font
-    static let charWidth = max(1, ("M" as NSString).size(withAttributes: [.font: font]).width)
+    public static let font = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
+    public static let boldFont = NSFont.monospacedSystemFont(ofSize: 12, weight: .bold)
+    public static let italicFont = NSFont(descriptor: font.fontDescriptor.withSymbolicTraits(.italic), size: 12) ?? font
+    public static let charWidth = max(1, ("M" as NSString).size(withAttributes: [.font: font]).width)
+
+    public init() {}
 
     /// Табуляция через 8 символов, как в терминале.
-    static let paragraphStyle: NSParagraphStyle = {
+    public static let paragraphStyle: NSParagraphStyle = {
         let ps = NSMutableParagraphStyle()
         ps.tabStops = []
         ps.defaultTabInterval = charWidth * 8
@@ -60,7 +62,7 @@ final class AnsiParser {
     /// Незавершённая последовательность длиннее этого считается мусором.
     private static let maxPending = 4096
 
-    func feed(_ text: String) -> Output {
+    public func feed(_ text: String) -> Output {
         var result = Output()
         let s = pending + text
         pending = ""
@@ -311,7 +313,7 @@ final class AnsiParser {
     }
 }
 
-extension NSMutableAttributedString {
+public extension NSMutableAttributedString {
     /// Удаляет последние `count` видимых символов (с учётом составных символов и эмодзи).
     func deleteLastCharacters(_ count: Int) {
         let ns = string as NSString

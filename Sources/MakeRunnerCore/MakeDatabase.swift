@@ -1,25 +1,25 @@
 import Foundation
 
-/// Что знает сам make (`make -pRrq`): цели из include-файлов, phony-флаги, `.DEFAULT_GOAL`.
+/// Что знает сам make (`make -prq :`): цели из include-файлов, phony-флаги, `.DEFAULT_GOAL`.
 /// Внимание: make при этом читает Makefile и выполняет `$(shell ...)` в нём,
-/// поэтому вызываем это только когда в файле есть include.
-enum MakeDatabase {
+/// поэтому вызываем это только для файлов, которым пользователь доверился.
+public enum MakeDatabase {
 
-    struct Entry {
-        let name: String
-        var dependencies: [String]
-        var recipe: [String]
-        var isPhony: Bool
+    public struct Entry {
+        public let name: String
+        public var dependencies: [String]
+        public var recipe: [String]
+        public var isPhony: Bool
         /// Файл и строка, где задан рецепт (если make это сообщил).
-        var sourceFile: String?
-        var line: Int?
+        public var sourceFile: String?
+        public var line: Int?
     }
 
-    struct Result {
-        var entries: [Entry] = []
-        var defaultGoal: String?
+    public struct Result {
+        public var entries: [Entry] = []
+        public var defaultGoal: String?
         /// Почему не удалось получить базу (таймаут, ошибка make).
-        var error: String?
+        public var error: String?
     }
 
     private static let sourceRegex = try! NSRegularExpression(
@@ -30,7 +30,7 @@ enum MakeDatabase {
     private static let targetVarRegex = try! NSRegularExpression(
         pattern: #"^\s*(?:(?:export|override|private)\s+)*[A-Za-z_][A-Za-z0-9_.\-]*\s*(?:\?=|::=|:=|\+=|!=|=)"#)
 
-    static func load(makefile: URL) async -> Result {
+    public static func load(makefile: URL) async -> Result {
         // `-q` ничего не собирает, `-p` печатает базу правил, `-r` убирает встроенные правила
         // (встроенные переменные оставляем: от них могут зависеть условия в Makefile).
         // `:` как цель — пустой «вопрос», чтобы make не проверял цель по умолчанию.
@@ -49,7 +49,7 @@ enum MakeDatabase {
         return result
     }
 
-    static func parse(_ output: String) -> Result {
+    public static func parse(_ output: String) -> Result {
         var result = Result()
         var byName: [String: Int] = [:]          // имя -> индекс в entries (правила `::` повторяются)
         var inFiles = false

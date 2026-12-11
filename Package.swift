@@ -5,9 +5,21 @@ let package = Package(
     name: "MakeRunner",
     platforms: [.macOS(.v13)],
     targets: [
+        // Разбор Makefile, базы make и вывода терминала, запуск процессов. Без SwiftUI: покрыто тестами.
+        .target(
+            name: "MakeRunnerCore",
+            path: "Sources/MakeRunnerCore"
+        ),
+        // Приложение: окна, запуски, настройки.
         .executableTarget(
             name: "MakeRunner",
+            dependencies: ["MakeRunnerCore"],
             path: "Sources/MakeRunner"
-        )
+        ),
+        .testTarget(
+            name: "MakeRunnerCoreTests",
+            dependencies: ["MakeRunnerCore"],
+            path: "Tests/MakeRunnerCoreTests"
+        ),
     ]
 )

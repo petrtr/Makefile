@@ -29,6 +29,9 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Run tests
+        run: swift test
+
       - name: Build and verify app
         run: |
           make app
