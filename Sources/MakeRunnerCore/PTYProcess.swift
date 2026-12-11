@@ -1,5 +1,10 @@
 import CPTY
 import Foundation
+#if canImport(Darwin)
+import Darwin
+#else
+import Glibc
+#endif
 
 /// Процесс в собственном псевдотерминале.
 ///
@@ -22,6 +27,8 @@ public final class PTYProcess: @unchecked Sendable {
     private let lock = NSLock()
     private var masterClosed = false
     private var readSource: DispatchSourceRead?
+    /// Статус процесса забран (waitpid): с этого момента его pid может достаться другому процессу.
+    private var reaped = false
 
     /// Запускает `executable` с аргументами (`arguments[0]` — имя программы, как в argv).
     public init(executable: String, arguments: [String], environment: [String: String],
@@ -51,8 +58,10 @@ public final class PTYProcess: @unchecked Sendable {
         guard spawned > 0 else { throw SpawnError.failed(errno) }
         pid = spawned
         master = fd
+        #if canImport(Darwin)
         // Запись в терминал, который уже закрыт, не должна убивать приложение.
         _ = fcntl(master, F_SETNOSIGPIPE, 1)
+        #endif
         _ = fcntl(master, F_SETFD, FD_CLOEXEC)
         // Неблокирующий: запись идёт под замком и не должна ждать, пока программа прочитает ввод.
         _ = fcntl(master, F_SETFL, fcntl(master, F_GETFL) | O_NONBLOCK)
@@ -67,40 +76,50 @@ public final class PTYProcess: @unchecked Sendable {
     /// процессами; `onExit` — с кодом завершения (выход или 128 + сигнал) на произвольном потоке.
     public func start(queue: DispatchQueue, onOutput: @escaping (Data) -> Void,
                       onOutputEnd: @escaping () -> Void, onExit: @escaping (Int32) -> Void) {
-        let source = DispatchSource.makeReadSource(fileDescriptor: master, queue: queue)
-        let fd = master
-        var buffer = [UInt8](repeating: 0, count: 64 * 1024)
-        var ended = false
-        source.setEventHandler { [weak self] in
-            guard !ended else { return }
-            let n = buffer.withUnsafeMutableBytes { read(fd, $0.baseAddress, $0.count) }
-            if n > 0 {
-                onOutput(Data(buffer[0..<n]))
-            } else if n == 0 || (errno != EINTR && errno != EAGAIN) {
-                // 0 или EIO: все процессы закрыли терминал (или его закрыли мы).
-                ended = true
-                self?.closeTerminal()
-                onOutputEnd()
-            }
-        }
-        // Дескриптор закрывается только после остановки чтения: так read не попадёт в чужой файл.
-        source.setCancelHandler { close(fd) }
         lock.lock()
         if masterClosed {
+            // Терминал уже закрыт: источник чтения не создаём (неначатый источник нельзя освобождать).
             lock.unlock()
-            onOutputEnd()
+            queue.async(execute: onOutputEnd)
         } else {
+            let source = DispatchSource.makeReadSource(fileDescriptor: master, queue: queue)
+            let fd = master
+            var buffer = [UInt8](repeating: 0, count: 64 * 1024)
+            var ended = false
+            source.setEventHandler { [weak self] in
+                guard !ended else { return }
+                let n = buffer.withUnsafeMutableBytes { read(fd, $0.baseAddress, $0.count) }
+                if n > 0 {
+                    onOutput(Data(buffer[0..<n]))
+                } else if n == 0 || (errno != EINTR && errno != EAGAIN) {
+                    // 0 или EIO: все процессы закрыли терминал (или его закрыли мы).
+                    ended = true
+                    self?.closeTerminal()
+                    onOutputEnd()
+                }
+            }
+            // Дескриптор закрывается только после остановки чтения: так read не попадёт в чужой файл.
+            source.setCancelHandler { close(fd) }
             readSource = source
             lock.unlock()
             source.resume()
         }
 
         let pid = self.pid
-        let thread = Thread {
-            var status: Int32 = 0
-            var result: pid_t
-            repeat { result = waitpid(pid, &status, 0) } while result < 0 && errno == EINTR
-            onExit(result == pid ? cpty_exit_code(status) : -1)
+        let thread = Thread { [weak self] in
+            // Сначала только ждём завершения, статус забираем под замком: signalGroup знает,
+            // можно ли ещё слать сигнал самому pid.
+            _ = cpty_wait_exited(pid)
+            let code: Int32
+            if let self {
+                self.lock.lock()
+                code = cpty_reap(pid, 1)
+                self.reaped = true
+                self.lock.unlock()
+            } else {
+                code = cpty_reap(pid, 1)
+            }
+            onExit(code)
         }
         thread.name = "makerunner.wait.\(pid)"
         thread.start()
@@ -118,7 +137,7 @@ public final class PTYProcess: @unchecked Sendable {
             while left > 0 {
                 lock.lock()
                 if masterClosed { lock.unlock(); return }
-                let n = Darwin.write(master, p, left)
+                let n = systemWrite(master, p, left)
                 let error = errno
                 lock.unlock()
                 if n > 0 {
@@ -152,7 +171,11 @@ public final class PTYProcess: @unchecked Sendable {
 
     /// Сигнал всей группе процессов (сам процесс и его фоновые задачи).
     public func signalGroup(_ signal: Int32) {
-        if kill(-pid, signal) != 0 { kill(pid, signal) }
+        lock.lock()
+        defer { lock.unlock() }
+        // Группы ещё нет (процесс только что запущен и не успел стать её лидером) — сигнал самому процессу,
+        // но только пока его статус не забран: после этого pid мог достаться чужому процессу.
+        if kill(-pid, signal) != 0 && errno == ESRCH && !reaped { kill(pid, signal) }
     }
 
     /// Живы ли ещё процессы группы (в том числе фоновые, оставшиеся после выхода главного).
@@ -172,4 +195,12 @@ public final class PTYProcess: @unchecked Sendable {
             close(master)
         }
     }
+}
+
+private func systemWrite(_ fd: Int32, _ buffer: UnsafeRawPointer, _ count: Int) -> Int {
+    #if canImport(Darwin)
+    return Darwin.write(fd, buffer, count)
+    #else
+    return Glibc.write(fd, buffer, count)
+    #endif
 }

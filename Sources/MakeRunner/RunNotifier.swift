@@ -40,8 +40,9 @@ enum RunNotifier {
     }
 
     /// Число идущих команд на иконке в Dock; пусто, когда ничего не идёт.
+    /// Считается по всем живым запускам, в том числе из уже закрытых файлов.
     static func updateDockBadge() {
-        let active = AppStore.shared.projects.flatMap(\.runs).filter { $0.state.isActive }.count
+        let active = RunSession.alive.values.filter { $0.state.isActive }.count
         NSApp.dockTile.badgeLabel = active > 0 ? String(active) : nil
     }
 }

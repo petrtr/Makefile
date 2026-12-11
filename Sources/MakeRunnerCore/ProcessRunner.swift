@@ -1,3 +1,4 @@
+import CPTY
 import Foundation
 
 public struct ProcessResult {
@@ -20,6 +21,10 @@ private final class LockedData: @unchecked Sendable {
         lock.lock(); defer { lock.unlock() }
         return String(decoding: data, as: UTF8.self)
     }
+}
+
+private extension POSIXError {
+    static var current: POSIXError { POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
 }
 
 /// Окружение для запуска make — такое же, как в Терминале.
@@ -117,30 +122,49 @@ public extension ShellEnvironment {
 public enum ProcessRunner {
 
     /// Запуск с ожиданием результата. Блокирует текущий поток: не вызывать на главном.
+    ///
+    /// Процесс запускается в собственной группе: по таймауту SIGTERM, а затем SIGKILL получает вся группа,
+    /// в том числе команды из `$(shell ...)`, которые иначе продолжали бы работать после make.
     public static func runSync(executable: String, arguments: [String], directory: URL?,
                         environment: [String: String]? = nil, timeout: TimeInterval) throws -> ProcessResult {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: executable)
-        process.arguments = arguments
-        if let directory { process.currentDirectoryURL = directory }
-        process.environment = environment ?? ShellEnvironment.environment
-        process.standardInput = FileHandle.nullDevice
+        var outFds: [Int32] = [-1, -1], errFds: [Int32] = [-1, -1]
+        guard pipe(&outFds) == 0 else { throw POSIXError.current }
+        guard pipe(&errFds) == 0 else {
+            outFds.forEach { close($0) }
+            throw POSIXError.current
+        }
+        // Концы труб не должны достаться другим запускаемым процессам (в дочернем stdout и stderr
+        // получают копии без этого флага).
+        for fd in outFds + errFds { _ = fcntl(fd, F_SETFD, FD_CLOEXEC) }
 
-        let outPipe = Pipe(), errPipe = Pipe()
-        process.standardOutput = outPipe
-        process.standardError = errPipe
+        let spawned = spawnGroup(executable: executable, arguments: arguments,
+                                 environment: environment ?? ShellEnvironment.environment,
+                                 directory: directory?.path, stdout: outFds[1], stderr: errFds[1])
+        close(outFds[1])
+        close(errFds[1])
+        let outHandle = FileHandle(fileDescriptor: outFds[0], closeOnDealloc: true)
+        let errHandle = FileHandle(fileDescriptor: errFds[0], closeOnDealloc: true)
+        let pid: pid_t
+        switch spawned {
+        case let .success(p): pid = p
+        case let .failure(error): throw error
+        }
 
+        // Поток только замечает завершение; статус забирается ниже, после всех сигналов группе.
         let finished = DispatchSemaphore(value: 0)
-        process.terminationHandler = { _ in finished.signal() }
-
-        try process.run()
+        let waiter = Thread {
+            _ = cpty_wait_exited(pid)
+            finished.signal()
+        }
+        waiter.name = "makerunner.wait.\(pid)"
+        waiter.start()
 
         // Читаем оба потока параллельно, чтобы процесс не завис на заполненном буфере.
         let out = LockedData(), err = LockedData()
         let eof = DispatchGroup()
-        for (pipe, buffer) in [(outPipe, out), (errPipe, err)] {
+        for (handle, buffer) in [(outHandle, out), (errHandle, err)] {
             eof.enter()
-            pipe.fileHandleForReading.readabilityHandler = { handle in
+            handle.readabilityHandler = { handle in
                 let chunk = handle.availableData
                 if chunk.isEmpty {
                     handle.readabilityHandler = nil
@@ -152,26 +176,61 @@ public enum ProcessRunner {
         }
 
         var timedOut = false
+        var exited = true
         if finished.wait(timeout: .now() + timeout) == .timedOut {
             timedOut = true
-            process.terminate()
+            // Статус ещё не забран, поэтому номер группы не мог достаться другим процессам.
+            kill(-pid, SIGTERM)
             if finished.wait(timeout: .now() + 2) == .timedOut {
-                kill(process.processIdentifier, SIGKILL)
-                _ = finished.wait(timeout: .now() + 1)
+                kill(-pid, SIGKILL)
+                exited = finished.wait(timeout: .now() + 1) == .success
+            } else {
+                // make завершился, а его потомки могли пережить SIGTERM.
+                kill(-pid, SIGKILL)
             }
+        }
+        var status: Int32 = -1
+        if exited {
+            status = cpty_reap(pid, 1)
+        } else {
+            // Не завершился даже после SIGKILL: заберём статус потом, чтобы не оставить зомби.
+            Thread.detachNewThread { _ = cpty_reap(pid, 1) }
         }
 
         // Внуки процесса (фоновые задачи) могут держать трубы открытыми: долго не ждём.
         if eof.wait(timeout: .now() + 1) == .timedOut {
-            outPipe.fileHandleForReading.readabilityHandler = nil
-            errPipe.fileHandleForReading.readabilityHandler = nil
+            outHandle.readabilityHandler = nil
+            errHandle.readabilityHandler = nil
         }
 
         return ProcessResult(
-            status: process.isRunning ? -1 : process.terminationStatus,
+            status: status,
             stdout: out.string,
             stderr: err.string,
             timedOut: timedOut)
+    }
+
+    private static func spawnGroup(executable: String, arguments: [String], environment: [String: String],
+                                   directory: String?, stdout: Int32, stderr: Int32) -> Result<pid_t, POSIXError> {
+        var argv = ([executable] + arguments).map { strdup($0) }
+        argv.append(nil)
+        var envp = environment.map { strdup("\($0.key)=\($0.value)") }
+        envp.append(nil)
+        defer {
+            argv.forEach { free($0) }
+            envp.forEach { free($0) }
+        }
+        return argv.withUnsafeBufferPointer { a in
+            envp.withUnsafeBufferPointer { e in
+                let pid: pid_t
+                if let directory {
+                    pid = directory.withCString { cpty_spawn_group(executable, a.baseAddress, e.baseAddress, $0, stdout, stderr) }
+                } else {
+                    pid = cpty_spawn_group(executable, a.baseAddress, e.baseAddress, nil, stdout, stderr)
+                }
+                return pid > 0 ? .success(pid) : .failure(POSIXError.current)
+            }
+        }
     }
 
     /// Асинхронная обёртка: ждёт на отдельной очереди, не занимая пул потоков Swift Concurrency.

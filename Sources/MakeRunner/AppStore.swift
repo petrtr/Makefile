@@ -129,7 +129,9 @@ final class MakefileProject: ObservableObject, Identifiable {
         }
         let session = RunSession(request: request, makefile: url)
         session.focusInputOnStart = focusInput
-        session.onFinish = { [weak self] run in self?.recordHistory(run) }
+        // Файл могут закрыть, пока команда идёт: история всё равно записывается.
+        let url = self.url, name = displayName
+        session.onFinish = { [weak self] run in Self.recordHistory(run, url: url, projectName: name, project: self) }
         runs.insert(session, at: 0)
         // Храним не больше 30 завершённых запусков.
         var finished = 0
@@ -140,10 +142,11 @@ final class MakefileProject: ObservableObject, Identifiable {
         }
         activeRunID = session.id
         session.start()
-        RunNotifier.updateDockBadge()
     }
 
-    private func recordHistory(_ run: RunSession) {
+    /// Пишет завершённый запуск в историю. Если файл уже закрыт, история пишется прямо в хранилище
+    /// (или в заново открытый тот же файл).
+    private static func recordHistory(_ run: RunSession, url: URL, projectName: String, project: MakefileProject?) {
         let outcome: RunHistoryEntry.Outcome
         switch run.state {
         case .finished(0): outcome = .succeeded
@@ -153,11 +156,14 @@ final class MakefileProject: ObservableObject, Identifiable {
         case .starting, .running: return
         }
         let duration = (run.endedAt ?? Date()).timeIntervalSince(run.startedAt)
-        RunNotifier.runFinished(run, duration: duration, project: displayName)
-        RunNotifier.updateDockBadge()
-        updateMemory {
-            $0.record(RunHistoryEntry(request: run.request, startedAt: run.startedAt,
-                                      duration: duration, outcome: outcome))
+        RunNotifier.runFinished(run, duration: duration, project: projectName)
+        let entry = RunHistoryEntry(request: run.request, startedAt: run.startedAt, duration: duration, outcome: outcome)
+        if let open = AppStore.shared.projects.first(where: { $0.url == url }) ?? project {
+            open.updateMemory { $0.record(entry) }
+        } else {
+            var memory = ProjectMemoryStore.load(for: url)
+            memory.record(entry)
+            ProjectMemoryStore.save(memory, for: url)
         }
     }
 
@@ -214,6 +220,13 @@ final class MakefileProject: ObservableObject, Identifiable {
     func trust() {
         AppStore.shared.trust(url)
         isTrusted = true
+        Task { await reload() }
+    }
+
+    /// Доверие сброшено в настройках: больше не запускаем make для чтения файла.
+    func revokeTrust() {
+        guard isTrusted else { return }
+        isTrusted = false
         Task { await reload() }
     }
 
@@ -402,6 +415,7 @@ final class AppStore: ObservableObject {
     private let selectedKey = "selectedMakefile"
 
     init() {
+        RunSession.activityChanged = { RunNotifier.updateDockBadge() }
         let paths = UserDefaults.standard.stringArray(forKey: recentKey) ?? []
         recent = paths.map { URL(fileURLWithPath: $0) }
             .filter { FileManager.default.fileExists(atPath: $0.path) }
@@ -438,6 +452,12 @@ final class AppStore: ObservableObject {
         var list = UserDefaults.standard.stringArray(forKey: trustedKey) ?? []
         if !list.contains(url.path) { list.append(url.path) }
         UserDefaults.standard.set(list, forKey: trustedKey)
+    }
+
+    /// Забывает все доверенные файлы, в том числе у открытых: make -p для них больше не запускается.
+    func resetTrust() {
+        UserDefaults.standard.removeObject(forKey: trustedKey)
+        projects.forEach { $0.revokeTrust() }
     }
 
     // MARK: - Открытие и закрытие

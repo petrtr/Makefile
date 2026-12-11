@@ -145,6 +145,10 @@ final class RunSession: ObservableObject, Identifiable, @unchecked Sendable {
     /// остановка доводится до конца. Только на главном потоке.
     private(set) static var alive: [UUID: RunSession] = [:]
 
+    /// Вызывается на главном потоке, когда запуск начался или закончился (для числа на иконке в Dock).
+    /// Задаётся приложением; работает и для запусков закрытых файлов.
+    static var activityChanged: (() -> Void)?
+
     /// Ширина терминала в символах; обновляется окном вывода.
     static var terminalColumns = 120
 
@@ -174,6 +178,8 @@ final class RunSession: ObservableObject, Identifiable, @unchecked Sendable {
     private var outputClosed = false
     private var exitStatus: Int32?
     private var groupTimer: Timer?
+    /// Пока команда идёт, проверяет, не выключила ли она эхо (запрос пароля мог прийти без нового вывода).
+    private var passwordTimer: Timer?
     private var stopRequested = false
     /// Когда в терминал последний раз ушёл Ctrl+C (кнопкой или с клавиатуры).
     private var lastInterruptAt: Date?
@@ -223,6 +229,14 @@ final class RunSession: ObservableObject, Identifiable, @unchecked Sendable {
         guard state == .starting else { return }
         if stopRequested { finish(.stopped); return }
 
+        // Без этой проверки запуск в удалённой папке кончался бы «Ошибка, код 126» без вывода.
+        let directory = makefile.deletingLastPathComponent().path
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: directory, isDirectory: &isDirectory), isDirectory.boolValue else {
+            finish(.failed(L("Папка %@ не найдена: её удалили или переименовали", directory)))
+            return
+        }
+
         let pty: PTYProcess
         do {
             // `env` находит make по PATH из окружения пользователя.
@@ -230,7 +244,7 @@ final class RunSession: ObservableObject, Identifiable, @unchecked Sendable {
                 executable: "/usr/bin/env",
                 arguments: ["env", "make", "-f", makefile.lastPathComponent] + request.makeArguments,
                 environment: env,
-                directory: makefile.deletingLastPathComponent().path,
+                directory: directory,
                 columns: max(40, Self.terminalColumns), rows: Self.terminalRows)
         } catch {
             finish(.failed(L("Не удалось запустить make: %@", error.localizedDescription)))
@@ -246,9 +260,15 @@ final class RunSession: ObservableObject, Identifiable, @unchecked Sendable {
         state = .running
         processAlive = true
         Self.alive[id] = self
+        passwordTimer = Timer.scheduledTimer(withTimeInterval: 0.4, repeats: true) { [weak self] _ in
+            self?.updatePasswordHint()
+        }
+        Self.activityChanged?()
     }
 
-    /// Остановить как Ctrl+C; если не помогло — SIGTERM, затем SIGKILL всей группе процессов.
+    /// Остановить как Ctrl+C; если не помогло — SIGTERM, затем SIGKILL всей группе процессов,
+    /// а если и он не дошёл (процессы другого пользователя, например под sudo) — закрыть терминал:
+    /// SIGHUP от ядра доходит независимо от владельца процесса.
     /// Работает и для фоновых процессов, оставшихся после make.
     func stop() {
         guard state.isActive || processAlive else { return }
@@ -261,7 +281,11 @@ final class RunSession: ObservableObject, Identifiable, @unchecked Sendable {
             guard pty.isGroupAlive else { return }
             pty.signalGroup(SIGTERM)
             DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
-                if pty.isGroupAlive { pty.signalGroup(SIGKILL) }
+                guard pty.isGroupAlive else { return }
+                pty.signalGroup(SIGKILL)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+                    if pty.isGroupAlive { pty.closeTerminal() }
+                }
             }
         }
     }
@@ -369,6 +393,11 @@ final class RunSession: ObservableObject, Identifiable, @unchecked Sendable {
         completeIfDone()
     }
 
+    /// Проверить скрытый ввод сейчас (например, когда поле ответа получает фокус).
+    func refreshPasswordHint() {
+        updatePasswordHint()
+    }
+
     /// Скрытый ввод видно по выключенному эхо терминала: так делают `read -s`, sudo, ssh, git.
     private func updatePasswordHint() {
         let looks = state == .running && (pty?.isEchoDisabled ?? false)
@@ -426,8 +455,11 @@ final class RunSession: ObservableObject, Identifiable, @unchecked Sendable {
         state = final
         endedAt = Date()
         looksLikePasswordPrompt = false
+        passwordTimer?.invalidate()
+        passwordTimer = nil
         let callback = onFinish
         onFinish = nil
         callback?(self)
+        Self.activityChanged?()
     }
 }
