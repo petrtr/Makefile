@@ -8,8 +8,9 @@ public enum MakefileParser {
     private static let variableRegex = try! NSRegularExpression(
         pattern: #"^(?:(?:export|override|private)\s+)*([A-Za-z_][A-Za-z0-9_.\-]*)\s*(\?=|::=|:=|\+=|!=|=)\s*(.*)$"#)
 
-    /// Правая часть правила вида `target: VAR = value`.
-    private static let targetVarRegex = try! NSRegularExpression(
+    /// Правая часть правила вида `target: VAR = value`: переменная для цели, а не зависимости.
+    /// Общая для разбора текста и базы make.
+    static let targetVariableRegex = try! NSRegularExpression(
         pattern: #"^\s*(?:(?:export|override|private)\s+)*[A-Za-z_][A-Za-z0-9_.\-]*\s*(?:\?=|::=|:=|\+=|!=|=)"#)
 
     private static let defaultGoalRegex = try! NSRegularExpression(
@@ -194,7 +195,7 @@ public enum MakefileParser {
             let visible = names.filter(isUserTarget)
 
             // Переменная для конкретной цели (`debug: CFLAGS += -g`) цель не создаёт.
-            if match(targetVarRegex, depsPart) != nil {
+            if match(targetVariableRegex, depsPart) != nil {
                 for name in visible { targetVariables[name, default: []].append(depsPart) }
                 currentTargets = []
                 inRule = false
@@ -450,7 +451,8 @@ public enum MakefileParser {
         return (1...2).contains(parts.count) && parts.allSatisfy { defaultSuffixes.contains($0) }
     }
 
-    private static func match(_ regex: NSRegularExpression, _ s: String) -> [String]? {
+    /// Группы первого совпадения (несовпавшая группа — пустая строка) или nil.
+    static func match(_ regex: NSRegularExpression, _ s: String) -> [String]? {
         let ns = s as NSString
         guard let m = regex.firstMatch(in: s, range: NSRange(location: 0, length: ns.length)) else { return nil }
         return (0..<m.numberOfRanges).map { i in

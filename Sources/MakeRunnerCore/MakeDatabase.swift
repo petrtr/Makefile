@@ -42,9 +42,6 @@ public enum MakeDatabase {
         pattern: #"(?:commands|recipe) to execute \(from [`'‘](.+?)['’], line (\d+)\)"#)
     private static let defaultGoalRegex = try! NSRegularExpression(
         pattern: #"^\.DEFAULT_GOAL :?= (\S+)"#)
-    /// `target: VAR = value` — переменная для цели, а не правило.
-    private static let targetVarRegex = try! NSRegularExpression(
-        pattern: #"^\s*(?:(?:export|override|private)\s+)*[A-Za-z_][A-Za-z0-9_.\-]*\s*(?:\?=|::=|:=|\+=|!=|=)"#)
 
     public static func load(makefile: URL) async -> Result {
         // `-q` ничего не собирает, `-p` печатает базу правил, `-r` убирает встроенные правила
@@ -101,7 +98,7 @@ public enum MakeDatabase {
             }
             if !inFiles {
                 if line.hasPrefix("# Files") { inFiles = true }
-                else if let m = firstMatch(defaultGoalRegex, line) { result.defaultGoal = m[1] }
+                else if let m = MakefileParser.match(defaultGoalRegex, line) { result.defaultGoal = m[1] }
                 continue
             }
             if line.hasPrefix("# Finished Make data base") || line.hasPrefix("# VPATH Search Paths") {
@@ -123,7 +120,7 @@ public enum MakeDatabase {
             if line.isEmpty { flush(); continue }
             if line.hasPrefix("#") {
                 if line.contains("Phony target") { current?.isPhony = true }
-                if let m = firstMatch(sourceRegex, line) {
+                if let m = MakefileParser.match(sourceRegex, line) {
                     current?.sourceFile = m[1]
                     current?.line = Int(m[2])
                 }
@@ -142,21 +139,12 @@ public enum MakeDatabase {
 
             var depsPart = String(line[after...])
             if depsPart.hasPrefix(":") { depsPart.removeFirst() }
-            if firstMatch(targetVarRegex, depsPart) != nil { continue }
+            if MakefileParser.match(MakefileParser.targetVariableRegex, depsPart) != nil { continue }
             if let bar = depsPart.firstIndex(of: "|") { depsPart = String(depsPart[..<bar]) }
             let deps = depsPart.split(whereSeparator: { $0 == " " || $0 == "\t" }).map(String.init)
             current = Entry(name: name, dependencies: deps, recipe: [], isPhony: false)
         }
         flush()
         return result
-    }
-
-    private static func firstMatch(_ regex: NSRegularExpression, _ s: String) -> [String]? {
-        let ns = s as NSString
-        guard let m = regex.firstMatch(in: s, range: NSRange(location: 0, length: ns.length)) else { return nil }
-        return (0..<m.numberOfRanges).map { i in
-            let r = m.range(at: i)
-            return r.location == NSNotFound ? "" : ns.substring(with: r)
-        }
     }
 }

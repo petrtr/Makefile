@@ -22,8 +22,11 @@ jobs:
         with:
           persist-credentials: false
 
+      # Предупреждения компилятора считаются ошибками: новые не копятся незаметно.
+      # Линтер (swift format lint) не подключён: его правила по умолчанию не совпадают со стилем кода,
+      # и включить его — значит переформатировать весь проект.
       - name: Run tests
-        run: swift test
+        run: swift test -Xswiftc -warnings-as-errors
 
       - name: Build and verify app
         run: |

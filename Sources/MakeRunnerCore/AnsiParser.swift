@@ -19,8 +19,6 @@ public final class AnsiParser {
 
     public struct Output {
         public var segments: [Segment] = []
-        /// Код завершения make, переданный обёрткой запуска служебной последовательностью.
-        public var exitCode: Int32?
     }
 
     private var foreground: NSColor?
@@ -140,18 +138,16 @@ public final class AnsiParser {
                     default: end = nil
                     }
                     guard let end else {
-                        if s.distance(from: i, to: s.endIndex) > Self.maxPending {
+                        // Длину меряем в тех же единицах, что и keepPending (байты UTF-8): иначе хвост
+                        // из не-ASCII текста не сохранился бы и не был бы показан.
+                        if s[i...].utf8.count > Self.maxPending {
                             i = bodyStart          // не дождались конца: пропускаем только ESC ]
                             continue loop
                         }
                         keepPending(from: i)
                         break loop
                     }
-                    let body = s[bodyStart..<end.body]
-                    if body.hasPrefix("7770;"), let code = Int32(body.dropFirst(5)) {
-                        flush()
-                        result.exitCode = code
-                    }
+                    // Заголовок окна, OSC 8, OSC 52 и прочее не показываем.
                     i = end.next
                     continue loop
                 default:
@@ -233,6 +229,7 @@ public final class AnsiParser {
             if part.contains(":") {
                 let sub = part.split(separator: ":", omittingEmptySubsequences: false).map { Int($0) }
                 guard let head = sub.first ?? nil else { continue }
+                if head == 58 { continue }   // цвет подчёркивания: не поддерживаем, но и не сбрасываем
                 if head == 38 || head == 48 {
                     var color: NSColor?
                     if sub.count >= 3, sub[1] == 5, let n = sub[2] {
@@ -276,6 +273,13 @@ public final class AnsiParser {
             case 49: background = nil
             case 90...97: foreground = Self.bright[code - 90]
             case 100...107: background = Self.bright[code - 100]
+            case 58:
+                // Цвет подчёркивания: параметры пропускаем, как у 38 и 48, иначе они читались бы как коды.
+                if k + 1 < parts.count, parts[k] == "5" {
+                    k += 2
+                } else if k + 3 < parts.count, parts[k] == "2" {
+                    k += 4
+                }
             case 38, 48:
                 var color: NSColor?
                 if k + 1 < parts.count, parts[k] == "5", let n = Int(parts[k + 1]) {

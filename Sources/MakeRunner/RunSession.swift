@@ -164,8 +164,6 @@ final class RunSession: ObservableObject, Identifiable, @unchecked Sendable {
     /// Задаётся приложением; работает и для запусков закрытых файлов.
     static var activityChanged: (() -> Void)?
 
-    /// Ширина терминала в символах; обновляется окном вывода.
-    static var terminalColumns = 120
 
     let id = UUID()
     /// Что запущено: цели, переменные и флаги.
@@ -174,6 +172,8 @@ final class RunSession: ObservableObject, Identifiable, @unchecked Sendable {
     var target: String { request.primaryTarget }
     let makefile: URL
     let startedAt = Date()
+    /// Ширина терминала в символах при старте; дальше её меняет окно вывода через `resize`.
+    private let initialColumns: Int
     /// Ставить ли фокус в поле ответа при старте (только для явного запуска кнопкой).
     var focusInputOnStart = false
 
@@ -216,9 +216,10 @@ final class RunSession: ObservableObject, Identifiable, @unchecked Sendable {
     /// Вызывается один раз, когда запуск завершился (для истории).
     var onFinish: ((RunSession) -> Void)?
 
-    init(request: RunRequest, makefile: URL) {
+    init(request: RunRequest, makefile: URL, columns: Int = 120) {
         self.request = request
         self.makefile = makefile
+        self.initialColumns = columns
         self.output = RunOutput()
         self.linker = FileLinker(baseDirectory: makefile.deletingLastPathComponent())
     }
@@ -262,7 +263,7 @@ final class RunSession: ObservableObject, Identifiable, @unchecked Sendable {
                 arguments: ["env", "make", "-f", makefile.lastPathComponent] + request.makeArguments,
                 environment: env,
                 directory: directory,
-                columns: max(40, Self.terminalColumns), rows: Self.terminalRows)
+                columns: max(40, initialColumns), rows: Self.terminalRows)
         } catch {
             finish(.failed(L("Не удалось запустить make: %@", error.localizedDescription)))
             return
