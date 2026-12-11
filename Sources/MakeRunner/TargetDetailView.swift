@@ -8,9 +8,12 @@ struct TargetDetailView: View {
     let target: MakeTarget
     let select: (String) -> Void
 
-    private var usedVariables: [MakeVariable] {
-        MakefileParser.referencedVariables(in: target.recipe + target.dependencies)
-            .compactMap { project.variable(named: $0) }
+    /// Переменные, которые имеет смысл задать при запуске: упомянутые в рецепте и зависимостях,
+    /// затем все `?=` файла (их обычно и задумывают переопределять).
+    private var parameterVariables: [MakeVariable] {
+        var names = MakefileParser.referencedVariables(in: target.recipe + target.dependencies)
+        for v in project.variables where v.isOverridable && !names.contains(v.name) { names.append(v.name) }
+        return names.compactMap { project.variable(named: $0) }
     }
 
     var body: some View {
@@ -25,10 +28,8 @@ struct TargetDetailView: View {
                     }
                 }
 
-                if !usedVariables.isEmpty {
-                    DetailSection("Переменные") {
-                        VariablesTable(variables: usedVariables)
-                    }
+                DetailSection("Параметры запуска") {
+                    RunParametersView(project: project, target: target.name, candidates: parameterVariables)
                 }
 
                 if !target.targetVariables.isEmpty {
@@ -66,6 +67,16 @@ struct TargetDetailView: View {
             if target.isPhony { Badge("phony", color: .blue) }
             if let file = target.sourceFile { Badge(file, color: .purple) }
             Spacer()
+            Button {
+                project.toggleFavorite(target.name)
+            } label: {
+                let favorite = project.isFavorite(target.name)
+                Label(favorite ? "Убрать из избранного" : "В избранное", systemImage: favorite ? "star.fill" : "star")
+                    .labelStyle(.iconOnly)
+                    .foregroundStyle(favorite ? Color.yellow : Color.secondary)
+            }
+            .buttonStyle(.borderless)
+            .help(project.isFavorite(target.name) ? "Убрать из избранного" : "Добавить в избранное: цель будет наверху списка")
             RunButton(project: project, target: target.name, session: project.latestRun(for: target.name))
             Button {
                 let pb = NSPasteboard.general
@@ -75,6 +86,7 @@ struct TargetDetailView: View {
                 Label("Копировать команду", systemImage: "doc.on.doc")
             }
             .help("Скопировать «\(project.shellCommand(for: target.name))»")
+            .accessibilityLabel("Копировать команду")
             Button {
                 project.openInEditor(file: target.sourceFile, line: target.line)
             } label: {
@@ -266,7 +278,7 @@ private struct RunButton: View {
         }
         .buttonStyle(.borderedProminent)
         .keyboardShortcut(.return, modifiers: .command)
-        .help("Запустить make \(target) (⌘↩)")
+        .help("Запустить \(project.parameters(for: target).displayCommand) (⌘↩)")
     }
 
     private struct Inner: View {
@@ -292,8 +304,150 @@ private struct RunButton: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .keyboardShortcut(.return, modifiers: .command)
-                .help("Запустить make \(target) (⌘↩)")
+                .help("Запустить \(project.parameters(for: target).displayCommand) (⌘↩)")
             }
         }
+    }
+}
+
+/// Переменные и флаги, с которыми запускается цель. Значения сохраняются сразу.
+struct RunParametersView: View {
+    @ObservedObject var project: MakefileProject
+    let target: String
+    let candidates: [MakeVariable]
+
+    @State private var newName = ""
+    @State private var newValue = ""
+
+    private var request: RunRequest { project.parameters(for: target) }
+
+    /// Переменные, добавленные вручную (их нет среди известных).
+    private var custom: [VariableOverride] {
+        let known = Set(candidates.map(\.name))
+        return request.variables.filter { !known.contains($0.name) }
+    }
+
+    private func update(_ change: (inout RunRequest) -> Void) {
+        var r = request
+        change(&r)
+        project.setParameters(r, for: target)
+    }
+
+    /// Поле известной переменной: пусто — значение из Makefile.
+    private func knownBinding(_ name: String) -> Binding<String> {
+        Binding(get: { request.value(for: name) ?? "" },
+                set: { value in update { $0.setValue(value.isEmpty ? nil : value, for: name) } })
+    }
+
+    /// Поле добавленной вручную переменной: пустое значение тоже значение (`NAME=`).
+    private func customBinding(_ name: String) -> Binding<String> {
+        Binding(get: { request.value(for: name) ?? "" },
+                set: { value in update { $0.setValue(value, for: name) } })
+    }
+
+    private var canAdd: Bool {
+        let name = newName.trimmingCharacters(in: .whitespaces)
+        return RunRequest.isValidVariableName(name) && request.value(for: name) == nil
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if !candidates.isEmpty || !custom.isEmpty {
+                Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 12, verticalSpacing: 8) {
+                    ForEach(candidates) { v in
+                        GridRow {
+                            Text(v.name)
+                                .font(.system(.body, design: .monospaced).weight(.medium))
+                            TextField(v.value.isEmpty ? "(пусто)" : v.value, text: knownBinding(v.name))
+                                .textFieldStyle(.roundedBorder)
+                                .font(.system(.body, design: .monospaced))
+                                .frame(minWidth: 140, maxWidth: 260)
+                                .accessibilityLabel("Значение \(v.name)")
+                            Text(v.description ?? "по умолчанию \(v.op) \(v.value.isEmpty ? "(пусто)" : v.value)")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(2)
+                        }
+                    }
+                    ForEach(custom, id: \.name) { o in
+                        GridRow {
+                            Text(o.name)
+                                .font(.system(.body, design: .monospaced).weight(.medium))
+                                .foregroundStyle(RunRequest.isValidVariableName(o.name) ? Color.primary : Color.red)
+                            TextField("значение", text: customBinding(o.name))
+                                .textFieldStyle(.roundedBorder)
+                                .font(.system(.body, design: .monospaced))
+                                .frame(minWidth: 140, maxWidth: 260)
+                                .accessibilityLabel("Значение \(o.name)")
+                            Button {
+                                update { $0.setValue(nil, for: o.name) }
+                            } label: {
+                                Label("Убрать \(o.name)", systemImage: "minus.circle")
+                                    .labelStyle(.iconOnly)
+                            }
+                            .buttonStyle(.borderless)
+                            .help("Убрать переменную")
+                        }
+                    }
+                }
+            }
+
+            HStack(spacing: 6) {
+                TextField("ИМЯ", text: $newName)
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(.body, design: .monospaced))
+                    .frame(width: 130)
+                    .accessibilityLabel("Имя новой переменной")
+                Text("=").foregroundStyle(.secondary)
+                TextField("значение", text: $newValue)
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(.body, design: .monospaced))
+                    .frame(maxWidth: 220)
+                    .accessibilityLabel("Значение новой переменной")
+                    .onSubmit(add)
+                Button("Добавить", action: add)
+                    .disabled(!canAdd)
+            }
+
+            VStack(alignment: .leading, spacing: 4) {
+                Toggle("Пересобрать всё, даже актуальное (-B)", isOn: Binding(
+                    get: { request.alwaysMake }, set: { v in update { $0.alwaysMake = v } }))
+                Toggle("Не останавливаться на первой ошибке (-k)", isOn: Binding(
+                    get: { request.keepGoing }, set: { v in update { $0.keepGoing = v } }))
+                Stepper(value: Binding(get: { request.jobs ?? 1 },
+                                       set: { v in update { $0.jobs = v > 1 ? v : nil } }),
+                        in: 1...64) {
+                    Text((request.jobs ?? 1) > 1
+                         ? "Параллельно: \(request.jobs ?? 1) задач (-j\(request.jobs ?? 1))"
+                         : "Задачи по одной (без -j)")
+                }
+            }
+
+            HStack(alignment: .firstTextBaseline) {
+                Text(request.displayCommand)
+                    .font(.system(.callout, design: .monospaced))
+                    .textSelection(.enabled)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(Color(nsColor: .textBackgroundColor))
+                    .clipShape(RoundedRectangle(cornerRadius: 5))
+                Spacer()
+                if request.hasOptions || !request.variables.isEmpty {
+                    Button("Сбросить") { project.setParameters(request.withoutOptions, for: target) }
+                        .help("Запускать без переменных и флагов")
+                }
+            }
+            Text("Параметры запоминаются для этой цели и действуют при каждом её запуске, в том числе двойным щелчком в списке.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private func add() {
+        let name = newName.trimmingCharacters(in: .whitespaces)
+        guard canAdd else { return }
+        update { $0.setValue(newValue, for: name) }
+        newName = ""
+        newValue = ""
     }
 }

@@ -43,6 +43,9 @@ final class MakefileProject: ObservableObject, Identifiable {
     private var generation = 0
     private var watcher: FileWatcher?
 
+    /// Избранное, последние параметры и история запусков этого файла (хранятся между запусками приложения).
+    @Published private(set) var memory: ProjectMemory
+
     /// Запуски целей, новые первыми.
     @Published private(set) var runs: [RunSession] = []
     /// Запуск, показанный в панели вывода.
@@ -60,6 +63,7 @@ final class MakefileProject: ObservableObject, Identifiable {
     init(url: URL, trusted: Bool) {
         self.url = url
         self.isTrusted = trusted
+        self.memory = ProjectMemoryStore.load(for: url)
         // Makefile изменили в редакторе — перечитываем сами.
         watcher = FileWatcher(url: url) { [weak self] in
             Task { @MainActor in await self?.reload() }
@@ -88,15 +92,21 @@ final class MakefileProject: ObservableObject, Identifiable {
         runs.first { $0.target == target }
     }
 
-    /// Запускает цель. Если она уже идёт, просто показывает её вывод.
+    /// Запускает цель с её последними параметрами. Если она уже идёт, просто показывает её вывод.
     /// `focusInput` — поставить фокус в поле ответа (явный запуск кнопкой).
     func run(_ target: String, focusInput: Bool = false) {
-        if let current = latestRun(for: target), current.state.isActive {
+        run(memory.request(for: target), focusInput: focusInput)
+    }
+
+    /// Запускает цели с переменными и флагами из запроса.
+    func run(_ request: RunRequest, focusInput: Bool = false) {
+        if let current = latestRun(for: request.primaryTarget), current.state.isActive {
             activeRunID = current.id
             return
         }
-        let session = RunSession(target: target, makefile: url)
+        let session = RunSession(request: request, makefile: url)
         session.focusInputOnStart = focusInput
+        session.onFinish = { [weak self] run in self?.recordHistory(run) }
         runs.insert(session, at: 0)
         // Храним не больше 30 завершённых запусков.
         var finished = 0
@@ -107,6 +117,51 @@ final class MakefileProject: ObservableObject, Identifiable {
         }
         activeRunID = session.id
         session.start()
+    }
+
+    private func recordHistory(_ run: RunSession) {
+        let outcome: RunHistoryEntry.Outcome
+        switch run.state {
+        case .finished(0): outcome = .succeeded
+        case let .finished(code): outcome = .failed(code)
+        case .stopped: outcome = .stopped
+        case let .failed(message): outcome = .error(message)
+        case .starting, .running: return
+        }
+        let duration = (run.endedAt ?? Date()).timeIntervalSince(run.startedAt)
+        updateMemory {
+            $0.record(RunHistoryEntry(request: run.request, startedAt: run.startedAt,
+                                      duration: duration, outcome: outcome))
+        }
+    }
+
+    // MARK: - Параметры, избранное, история
+
+    /// Параметры, с которыми цель запустится: последние заданные или без параметров.
+    func parameters(for target: String) -> RunRequest {
+        memory.request(for: target)
+    }
+
+    func setParameters(_ request: RunRequest, for target: String) {
+        updateMemory { $0.setRequest(request, for: target) }
+    }
+
+    func isFavorite(_ target: String) -> Bool { memory.isFavorite(target) }
+
+    func toggleFavorite(_ target: String) {
+        updateMemory { $0.toggleFavorite(target) }
+    }
+
+    func clearHistory() {
+        updateMemory { $0.history.removeAll() }
+    }
+
+    private func updateMemory(_ change: (inout ProjectMemory) -> Void) {
+        var copy = memory
+        change(&copy)
+        guard copy != memory else { return }
+        memory = copy
+        ProjectMemoryStore.save(copy, for: url)
     }
 
     func stopAll() {
@@ -235,8 +290,13 @@ final class MakefileProject: ObservableObject, Identifiable {
         EditorLauncher.open(fileURL, line: line)
     }
 
-    /// Команда для терминала, работающая из любой папки.
+    /// Команда для терминала с параметрами цели, работающая из любой папки.
     func shellCommand(for target: String) -> String {
+        shellCommand(for: parameters(for: target))
+    }
+
+    /// Команда для терминала, работающая из любой папки.
+    func shellCommand(for request: RunRequest) -> String {
         var parts = ["make", "-C", Self.shellQuote(folder.path)]
         // `-f` не нужен, только если make и так выберет этот файл (GNUmakefile → makefile → Makefile).
         let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
@@ -244,7 +304,7 @@ final class MakefileProject: ObservableObject, Identifiable {
         if url.lastPathComponent != chosenByMake {
             parts += ["-f", Self.shellQuote(url.lastPathComponent)]
         }
-        parts.append(Self.shellQuote(target))
+        parts += request.makeArguments.map(Self.shellQuote)
         return parts.joined(separator: " ")
     }
 
@@ -260,9 +320,7 @@ final class MakefileProject: ObservableObject, Identifiable {
     }
 
     nonisolated static func shellQuote(_ s: String) -> String {
-        let safe = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_./=+:@%")
-        if !s.isEmpty && s.unicodeScalars.allSatisfy({ safe.contains($0) }) { return s }
-        return "'" + s.replacingOccurrences(of: "'", with: #"'\''"#) + "'"
+        ShellQuote.quote(s)
     }
 }
 
@@ -380,6 +438,24 @@ final class AppStore: ObservableObject {
         recent.insert(url, at: 0)
         recent = Array(recent.prefix(10))
         UserDefaults.standard.set(recent.map(\.path), forKey: recentKey)
+    }
+}
+
+/// Хранит `ProjectMemory` каждого Makefile в настройках приложения (по пути к файлу).
+enum ProjectMemoryStore {
+    private static let key = "projectMemory"
+
+    static func load(for url: URL) -> ProjectMemory {
+        let all = UserDefaults.standard.dictionary(forKey: key) as? [String: Data] ?? [:]
+        guard let data = all[url.path],
+              let memory = try? JSONDecoder().decode(ProjectMemory.self, from: data) else { return ProjectMemory() }
+        return memory
+    }
+
+    static func save(_ memory: ProjectMemory, for url: URL) {
+        var all = UserDefaults.standard.dictionary(forKey: key) as? [String: Data] ?? [:]
+        all[url.path] = try? JSONEncoder().encode(memory)
+        UserDefaults.standard.set(all, forKey: key)
     }
 }
 

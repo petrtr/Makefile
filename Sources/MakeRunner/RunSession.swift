@@ -105,7 +105,10 @@ final class RunSession: ObservableObject, Identifiable, @unchecked Sendable {
     static var terminalColumns = 120
 
     let id = UUID()
-    let target: String
+    /// Что запущено: цели, переменные и флаги.
+    let request: RunRequest
+    /// Главная цель запуска.
+    var target: String { request.primaryTarget }
     let makefile: URL
     let startedAt = Date()
     /// Ставить ли фокус в поле ответа при старте (только для явного запуска кнопкой).
@@ -141,10 +144,13 @@ final class RunSession: ObservableObject, Identifiable, @unchecked Sendable {
     private var undecoded = Data()
 
     /// Команда в том виде, как её набрал бы человек.
-    var commandLine: String { "make \(target)" }
+    var commandLine: String { request.displayCommand }
 
-    init(target: String, makefile: URL) {
-        self.target = target
+    /// Вызывается один раз, когда запуск завершился (для истории).
+    var onFinish: ((RunSession) -> Void)?
+
+    init(request: RunRequest, makefile: URL) {
+        self.request = request
         self.makefile = makefile
     }
 
@@ -175,7 +181,7 @@ final class RunSession: ObservableObject, Identifiable, @unchecked Sendable {
         p.executableURL = URL(fileURLWithPath: "/usr/bin/script")
         let columns = max(40, Self.terminalColumns)
         p.arguments = ["-q", "/dev/null", "/bin/sh", "-c", Self.wrapper, "sh", String(columns), "40",
-                       "-f", makefile.lastPathComponent, target]
+                       "-f", makefile.lastPathComponent] + request.makeArguments
         p.currentDirectoryURL = makefile.deletingLastPathComponent()
         p.environment = env
 
@@ -375,5 +381,8 @@ final class RunSession: ObservableObject, Identifiable, @unchecked Sendable {
         state = final
         endedAt = Date()
         looksLikePasswordPrompt = false
+        let callback = onFinish
+        onFinish = nil
+        callback?(self)
     }
 }
