@@ -308,6 +308,7 @@ struct OutputTextView: NSViewRepresentable {
             tv.sendInput = nil
         }
         tv.showsTerminalFocus = session.state.isActive
+        tv.onColumnsChange = { [weak session] columns in session?.resize(columns: columns) }
 
         // Прокручиваем вниз, только если пользователь и так был внизу.
         let visible = scroll.contentView.documentVisibleRect
@@ -317,6 +318,7 @@ struct OutputTextView: NSViewRepresentable {
             // Другой запуск: показываем его вывод целиком и в конце.
             rebuild(storage, c)
             c.sessionID = session.id
+            session.resize(columns: RunSession.terminalColumns)
             tv.outputChanged()
             tv.scrollToEndOfDocument(nil)
             return
@@ -388,6 +390,9 @@ final class OutputController {
 final class TerminalTextView: NSTextView {
     /// Хранилище текста: NSTextView сам его не удерживает.
     var ownedStorage: NSTextStorage?
+
+    /// Ширина окна в символах изменилась (для размера терминала идущей команды).
+    var onColumnsChange: ((Int) -> Void)?
 
     /// nil — обычный просмотр; иначе сюда уходят байты с клавиатуры.
     var sendInput: ((Data) -> Void)? {
@@ -471,7 +476,13 @@ final class TerminalTextView: NSTextView {
         // Ширина окна в символах — для следующих запусков (stty cols).
         let padding = (textContainer?.lineFragmentPadding ?? 5) * 2
         let usable = newSize.width - textContainerInset.width * 2 - padding
-        if usable > 0 { RunSession.terminalColumns = max(40, Int(usable / AnsiParser.charWidth)) }
+        if usable > 0 {
+            let columns = max(40, Int(usable / AnsiParser.charWidth))
+            if columns != RunSession.terminalColumns {
+                RunSession.terminalColumns = columns
+                onColumnsChange?(columns)
+            }
+        }
         // Строки перенеслись по-новому: курсор переезжает вместе с концом текста.
         if showsTerminalFocus {
             DispatchQueue.main.async { [weak self] in self?.positionCursor() }
