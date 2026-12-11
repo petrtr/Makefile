@@ -29,7 +29,7 @@ enum RunNotifier {
         let content = UNMutableNotificationContent()
         content.title = title(for: run.state)
         content.subtitle = project
-        content.body = "\(run.commandLine) · \(RunStatusView.duration(from: run.startedAt, to: run.endedAt ?? Date()))"
+        content.body = "\(run.redactedCommandLine) · \(RunStatusView.duration(from: run.startedAt, to: run.endedAt ?? Date()))"
         content.sound = .default
         let request = UNNotificationRequest(identifier: run.id.uuidString, content: content, trigger: nil)
 

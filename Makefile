@@ -29,8 +29,8 @@ help: ## Показать список целей
 build: ## Скомпилировать исполняемый файл (swift build)
 	swift build $(SWIFT_FLAGS)
 
-test: ## Запустить тесты (swift test)
-	swift test
+test: ## Запустить тесты (swift test; предупреждения — ошибки, как в CI)
+	swift test -Xswiftc -warnings-as-errors
 
 # Иконка .icns из PNG 1024×1024 (sips и iconutil есть в любой macOS)
 $(ICNS): Resources/AppIcon.png

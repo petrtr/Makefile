@@ -11,9 +11,10 @@ public struct FileReference: Equatable {
 
 public enum FileReferenceFinder {
     // Путь из «словесных» символов, точек, дефисов и слешей, затем :строка и необязательно :колонка.
-    // Перед путём не должно быть букв, цифр и «:», чтобы не ловить хвосты URL (`http://x:80`).
+    // Перед путём не должно быть букв, цифр и «:», чтобы не ловить хвосты URL (`http://x:80`), и символов
+    // самого пути: иначе поиск начинался бы заново после каждого `+` и на длинных словах был бы квадратичным.
     private static let regex = try! NSRegularExpression(
-        pattern: #"(?<![\w:/.~-])((?:~|\.{1,2})?/?(?:[\w.+-]+/)*[\w.+-]+):(\d+)(?::(\d+))?"#)
+        pattern: #"(?<![\w:/.~+-])((?:~|\.{1,2})?/?(?:[\w.+-]+/)*[\w.+-]+):(\d+)(?::(\d+))?"#)
 
     /// Все кандидаты в тексте. Существует ли файл, проверяет вызывающий.
     public static func references(in text: String) -> [FileReference] {
@@ -82,9 +83,10 @@ public enum MakeVariableEvaluator {
         return "\(target):\n\t$(info \(begin)$(\(name))\(end))@:\n"
     }
 
-    /// Аргументы make после `-f основной`.
+    /// Аргументы make после `-f основной`. `-n`: рецепты не выполняются (если Makefile навешивает
+    /// зависимости на `$(MAKECMDGOALS)`, они не соберутся), а `$(info …)` при раскрытии рецепта печатается.
     public static func arguments(printer: URL) -> [String] {
-        ["-s", "--no-print-directory", "-f", printer.path, target]
+        ["-n", "-s", "--no-print-directory", "-f", printer.path, target]
     }
 
     /// Значение из вывода make или nil, если служебной строки нет.

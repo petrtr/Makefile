@@ -102,15 +102,30 @@ public struct RunRequest: Codable, Hashable {
     public var withoutOptions: RunRequest { RunRequest(targets: targets) }
 
     /// Похоже ли имя на секрет: TOKEN, PASSWORD, SECRET, KEY и т.п. как слово имени
-    /// (`GITHUB_TOKEN`, `db-password`, `AWS_SECRET_ACCESS_KEY`). Их значения не пишутся в историю.
+    /// (`GITHUB_TOKEN`, `db-password`, `AWS_SECRET_ACCESS_KEY`, `authToken`) или конец слова
+    /// (`DBPASSWORD`, `AUTHTOKEN`). Их значения не пишутся в историю и не показываются в уведомлениях.
     public static func isSecretVariable(_ name: String) -> Bool {
-        let words = name.uppercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber })
-        return words.contains { secretWords.contains(String($0)) }
+        nameWords(name).contains { word in
+            secretWords.contains(word) || secretSuffixes.contains { word.hasSuffix($0) }
+        }
     }
 
     private static let secretWords: Set<String> = [
-        "TOKEN", "PASSWORD", "PASSWD", "PASS", "SECRET", "KEY", "APIKEY", "CREDENTIAL", "CREDENTIALS", "AUTH",
+        "token", "password", "passwd", "pass", "secret", "key", "apikey", "credential", "credentials",
+        "auth",
     ]
+    /// Окончания слитных имён. Короткие `key` и `pass` сюда не входят: `monkey`, `bypass` — не секреты.
+    private static let secretSuffixes = ["token", "password", "passwd", "secret", "apikey", "credential", "credentials"]
+
+    /// Тот же запрос, но значения секретных переменных заменены на «•••»: для уведомлений и журналов.
+    public var redactingSecrets: RunRequest {
+        var shown = self
+        for i in shown.variables.indices
+        where Self.isSecretVariable(shown.variables[i].name) && !shown.variables[i].value.isEmpty {
+            shown.variables[i].value = "•••"
+        }
+        return shown
+    }
 
     /// Имя переменной, которое make поймёт в `NAME=value` из командной строки.
     /// make разрешает в именах почти всё (`image-tag`, `app.name`, `ПОРТ`), поэтому отсекаем только то,
@@ -126,6 +141,43 @@ public struct RunRequest: Codable, Hashable {
     }
 
     private static let forbiddenInName = CharacterSet(charactersIn: "=:#$(){}\\")
+
+    private enum CodingKeys: String, CodingKey {
+        case targets, variables, alwaysMake, keepGoing, jobs
+    }
+
+    /// Каждое поле необязательно: новое поле в будущей версии не сделает сохранённые параметры нечитаемыми.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        targets = try c.decodeIfPresent([String].self, forKey: .targets) ?? []
+        variables = try c.decodeIfPresent([VariableOverride].self, forKey: .variables) ?? []
+        alwaysMake = try c.decodeIfPresent(Bool.self, forKey: .alwaysMake) ?? false
+        keepGoing = try c.decodeIfPresent(Bool.self, forKey: .keepGoing) ?? false
+        jobs = try c.decodeIfPresent(Int.self, forKey: .jobs)
+    }
+}
+
+/// Слова имени: разделители — всё, кроме букв и цифр, и переход от строчной буквы к заглавной.
+/// `release-prod` → release, prod; `deployProd` → deploy, prod; `API_TOKEN` → api, token.
+func nameWords(_ name: String) -> [String] {
+    var words: [String] = []
+    var current = ""
+    var previousLower = false
+    for c in name {
+        if !(c.isLetter || c.isNumber) {
+            if !current.isEmpty { words.append(current.lowercased()); current = "" }
+            previousLower = false
+            continue
+        }
+        if c.isUppercase && previousLower && !current.isEmpty {
+            words.append(current.lowercased())
+            current = ""
+        }
+        current.append(c)
+        previousLower = c.isLowercase
+    }
+    if !current.isEmpty { words.append(current.lowercased()) }
+    return words
 }
 
 /// Кавычки для показа команды в терминальном виде.
@@ -172,6 +224,16 @@ public struct RunHistoryEntry: Codable, Hashable, Identifiable {
         self.duration = duration
         self.outcome = outcome
         self.redactedVariables = redacted.isEmpty ? nil : redacted
+    }
+
+    /// Та же запись с вычищенными значениями секретов: для записей, сохранённых до появления вычистки
+    /// или до расширения списка секретных имён.
+    public func scrubbed() -> RunHistoryEntry {
+        var entry = RunHistoryEntry(id: id, request: request, startedAt: startedAt, duration: duration, outcome: outcome)
+        let old = redactedVariables ?? []
+        let merged = old + (entry.redactedVariables ?? []).filter { !old.contains($0) }
+        entry.redactedVariables = merged.isEmpty ? nil : merged
+        return entry
     }
 
     public var hasRedactedVariables: Bool { !(redactedVariables ?? []).isEmpty }
@@ -222,7 +284,10 @@ public struct ProjectMemory: Codable, Equatable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         favorites = try c.decodeIfPresent([String].self, forKey: .favorites) ?? []
         lastRequests = try c.decodeIfPresent([String: RunRequest].self, forKey: .lastRequests) ?? [:]
-        history = try c.decodeIfPresent([RunHistoryEntry].self, forKey: .history) ?? []
+        // Запись, которую не удалось прочитать, пропускается, а не обнуляет всю историю. Записи старых
+        // версий могли сохранить значения секретов: вычищаем их при чтении.
+        history = (try c.decodeIfPresent([Lossy<RunHistoryEntry>].self, forKey: .history) ?? [])
+            .compactMap { $0.value?.scrubbed() }
         confirmation = try c.decodeIfPresent([String: Bool].self, forKey: .confirmation) ?? [:]
     }
 
@@ -238,27 +303,8 @@ public struct ProjectMemory: Codable, Equatable {
         "uninstall", "rollback",
     ]
 
-    /// Слова имени: разделители `-`, `_`, `.`, `/`, `:` и переход от строчной буквы к заглавной.
-    static func words(of name: String) -> [String] {
-        var words: [String] = []
-        var current = ""
-        var previousLower = false
-        for c in name {
-            if !(c.isLetter || c.isNumber) {
-                if !current.isEmpty { words.append(current.lowercased()); current = "" }
-                previousLower = false
-                continue
-            }
-            if c.isUppercase && previousLower && !current.isEmpty {
-                words.append(current.lowercased())
-                current = ""
-            }
-            current.append(c)
-            previousLower = c.isLowercase
-        }
-        if !current.isEmpty { words.append(current.lowercased()) }
-        return words
-    }
+    /// Слова имени (см. `nameWords`).
+    static func words(of name: String) -> [String] { nameWords(name) }
 
     /// Спрашивать ли перед запуском цели.
     public func needsConfirmation(_ target: String) -> Bool {
@@ -289,5 +335,14 @@ public struct ProjectMemory: Codable, Equatable {
     public mutating func record(_ entry: RunHistoryEntry) {
         history.insert(entry, at: 0)
         if history.count > Self.historyLimit { history.removeLast(history.count - Self.historyLimit) }
+    }
+}
+
+/// Элемент массива, который при ошибке чтения становится nil, а не роняет весь массив.
+struct Lossy<Value: Decodable>: Decodable {
+    let value: Value?
+
+    init(from decoder: Decoder) throws {
+        value = try? decoder.singleValueContainer().decode(Value.self)
     }
 }

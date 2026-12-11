@@ -34,7 +34,7 @@ struct QuickRunView: View {
             return candidates.prefix(30).map { name in
                 let request = RunRequest(targets: leading + [name])
                 return Item(id: "multi:" + request.targets.joined(separator: " "), request: request,
-                            title: request.displayCommand, subtitle: L("Запустить цели по очереди"))
+                            title: request.displayCommand, subtitle: L("Запустить цели по очереди, без параметров"))
             }
         }
         // Избранное выше остального при пустом запросе.
@@ -88,7 +88,7 @@ struct QuickRunView: View {
             }
             Divider()
             HStack {
-                Text(L("↑ ↓ — выбрать, Enter — запустить, щелчок — любую. Параметры целей учитываются."))
+                Text(L("↑ ↓ — выбрать, Enter — запустить, щелчок — любую. У одной цели учитываются её параметры."))
                 Spacer()
                 Button(L("Отмена")) { dismiss() }
                     .keyboardShortcut(.cancelAction)

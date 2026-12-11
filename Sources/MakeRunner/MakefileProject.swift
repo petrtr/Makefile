@@ -42,6 +42,8 @@ final class MakefileProject: ObservableObject, Identifiable {
     @Published private(set) var databaseNeedsTrust = false
     /// Ошибка `make -p` (таймаут, синтаксическая ошибка в Makefile).
     @Published private(set) var databaseError: String?
+    /// make выберет этот файл сам, и в команде для терминала `-f` не нужен.
+    private var makeChoosesThisFile = false
     /// Пользователь разрешил make читать этот файл (см. `AppStore.trust`).
     @Published private(set) var isTrusted: Bool
 
@@ -123,7 +125,8 @@ final class MakefileProject: ObservableObject, Identifiable {
 
     /// Запускает цели с переменными и флагами из запроса.
     func run(_ request: RunRequest, focusInput: Bool = false, askFirst: Bool = false) {
-        if let current = latestRun(for: request.primaryTarget), current.state.isActive {
+        // Уже идёт запуск тех же целей — показываем его. `clean build` и `clean` — разные запуски.
+        if let current = runs.first(where: { $0.state.isActive && $0.request.targets == request.targets }) {
             activeRunID = current.id
             return
         }
@@ -252,12 +255,17 @@ final class MakefileProject: ObservableObject, Identifiable {
         defer { if generation == myGeneration { isLoading = false } }
 
         let fileURL = url
-        let parsedOrNil: ParsedMakefile? = await Task.detached(priority: .userInitiated) {
-            Self.readText(fileURL).map(MakefileParser.parse)
+        let (parsedOrNil, chosen) = await Task.detached(priority: .userInitiated) {
+            (Self.readText(fileURL).map(MakefileParser.parse), Self.makeChoosesFile(fileURL))
         }.value
         guard generation == myGeneration else { return }
+        makeChoosesThisFile = chosen
         guard var parsed = parsedOrNil else {
             loadError = L("Не удалось прочитать файл %@", url.lastPathComponent)
+            // Идущие пробные прогоны и вычисления отбросят результат (поколение сменилось): сбрасываем их
+            // здесь, иначе они навсегда остались бы «в работе».
+            dryRuns = [:]
+            evaluated = [:]
             return
         }
         loadError = nil
@@ -393,18 +401,30 @@ final class MakefileProject: ObservableObject, Identifiable {
     /// Команда для терминала, работающая из любой папки.
     func shellCommand(for request: RunRequest) -> String {
         var parts = ["make", "-C", Self.shellQuote(folder.path)]
-        // `-f` не нужен, только если make и так выберет этот файл (GNUmakefile → makefile → Makefile).
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
-        let chosenByMake = ["GNUmakefile", "makefile", "Makefile"].first { names.contains($0) }
-        if url.lastPathComponent != chosenByMake {
+        if !makeChoosesThisFile {
             parts += ["-f", Self.shellQuote(url.lastPathComponent)]
         }
         parts += request.makeArguments.map(Self.shellQuote)
         return parts.joined(separator: " ")
     }
 
+    /// Выберет ли make этот файл сам, без `-f` (GNUmakefile → makefile → Makefile).
+    /// Читает папку, поэтому считается при перечитывании файла, а не при каждой перерисовке.
+    nonisolated static func makeChoosesFile(_ url: URL) -> Bool {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: url.deletingLastPathComponent().path)) ?? []
+        return ["GNUmakefile", "makefile", "Makefile"].first { names.contains($0) } == url.lastPathComponent
+    }
+
+    /// Больше этого Makefile не читается: такой файл — почти наверняка не Makefile.
+    nonisolated static let maxFileSize = 10 * 1024 * 1024
+
     nonisolated static func readText(_ url: URL) -> String? {
-        (try? String(contentsOf: url, encoding: .utf8))
+        // Только обычный файл разумного размера (ссылки разрешаются): ссылка на /dev/zero съела бы память,
+        // а именованный канал навсегда занял бы поток.
+        var info = stat()
+        guard stat(url.path, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_size <= Int64(maxFileSize)
+        else { return nil }
+        return (try? String(contentsOf: url, encoding: .utf8))
             ?? (try? String(contentsOf: url, encoding: .isoLatin1))
     }
 

@@ -32,9 +32,10 @@ jobs:
     name: Universal app
     runs-on: macos-26-intel
     timeout-minutes: 30
+    # На pull request подпись только ad-hoc: код из PR не получает сертификат и пароль для нотаризации.
     env:
-      HAS_CERT: ${{ secrets.MACOS_CERTIFICATE_P12 != '' }}
-      HAS_NOTARY: ${{ secrets.NOTARY_APPLE_ID != '' }}
+      HAS_CERT: ${{ github.event_name != 'pull_request' && secrets.MACOS_CERTIFICATE_P12 != '' }}
+      HAS_NOTARY: ${{ github.event_name != 'pull_request' && secrets.NOTARY_APPLE_ID != '' }}
     outputs:
       version: ${{ steps.version.outputs.version }}
     steps:
@@ -58,7 +59,7 @@ jobs:
           echo "Версия: $version"
 
       - name: Run tests
-        run: swift test
+        run: swift test -Xswiftc -warnings-as-errors
 
       - name: Import signing certificate
         if: env.HAS_CERT == 'true'

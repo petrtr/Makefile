@@ -27,15 +27,18 @@ final class FileWatcher {
         source = nil
     }
 
-    private func start() {
+    /// `missing` — прошлая попытка не нашла файл: когда он появится, об этом надо сообщить
+    /// (например, после `git checkout` ветки без Makefile и обратно).
+    private func start(missing: Bool = false) {
         guard !stopped else { return }
         // O_CLOEXEC: дескриптор наблюдения не должен доставаться запускаемым командам.
         let fd = open(url.path, O_EVTONLY | O_CLOEXEC)
         guard fd >= 0 else {
             // Файл временно отсутствует (сохранение заменой) — попробуем ещё раз.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.start() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.start(missing: true) }
             return
         }
+        if missing { scheduleChange() }
         let src = DispatchSource.makeFileSystemObjectSource(
             fileDescriptor: fd, eventMask: [.write, .extend, .delete, .rename, .attrib], queue: .main)
         src.setEventHandler { [weak self] in

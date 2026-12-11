@@ -79,6 +79,17 @@ final class ProcessRunnerTests: XCTestCase {
         XCTAssertTrue(waitUntilDead(child), "команда из $(shell) пережила таймаут make")
     }
 
+    func testParseEnvOutput() {
+        let lines = "PATH=/bin\nBASH_FUNC_mod%%=() {  echo a=b\n}\nMULTI=one\n two=2\nX=\n"
+        XCTAssertEqual(ShellEnvironment.parseEnvOutput(lines), [
+            "PATH": "/bin", "BASH_FUNC_mod%%": "() {  echo a=b\n}", "MULTI": "one\n two=2", "X": "",
+        ])
+        let nul = "PATH=/bin\0BASH_FUNC_mod%%=() {  echo\n}\0MULTI=one\ntwo=2\0"
+        XCTAssertEqual(ShellEnvironment.parseEnvOutput(nul), [
+            "PATH": "/bin", "BASH_FUNC_mod%%": "() {  echo\n}", "MULTI": "one\ntwo=2",
+        ])
+    }
+
     func testShellEnvironmentReload() {
         ShellEnvironment.reload()
         XCTAssertNotNil(ShellEnvironment.environment["PATH"])

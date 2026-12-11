@@ -110,4 +110,51 @@ final class DatabaseMergeTests: XCTestCase {
         XCTAssertEqual(parsed.targets[2].line, 4)
         XCTAssertEqual(parsed.targets[2].description, "Документация")
     }
+
+    /// Ошибка чтения посреди файла видна как ошибка, а не как «неактивные» цели.
+    func testReadErrorWithRealMake() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("mr-merge-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let makefile = dir.appendingPathComponent("Makefile")
+        try "ifndef MAKERUNNER_TEST_ENV\n$(error ENV is required)\nendif\n.PHONY: all\nall:\n\t@echo all\n"
+            .write(to: makefile, atomically: true, encoding: .utf8)
+
+        let db = await MakeDatabase.load(makefile: makefile)
+        XCTAssertEqual(db.error.map { $0.contains("ENV is required") }, true, db.error ?? "nil")
+        var parsed = MakefileParser.parse(try String(contentsOf: makefile, encoding: .utf8))
+        DatabaseMerge.merge(db, into: &parsed, folder: dir, mainFile: makefile) { _ in nil }
+        XCTAssertEqual(parsed.targets.map(\.name), ["all"])
+        XCTAssertFalse(parsed.targets[0].unknownToMake)
+    }
+
+    /// Зависимости, раскрывшиеся в пустоту, не делают правило «неактивным».
+    func testEmptyExpandedDependenciesWithRealMake() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("mr-merge-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let makefile = dir.appendingPathComponent("Makefile")
+        try "EMPTY :=\n.PHONY: all\nall: $(EMPTY)\ngroup: $(EMPTY)\n"
+            .write(to: makefile, atomically: true, encoding: .utf8)
+
+        let db = await MakeDatabase.load(makefile: makefile)
+        XCTAssertNil(db.error)
+        var parsed = MakefileParser.parse(try String(contentsOf: makefile, encoding: .utf8))
+        DatabaseMerge.merge(db, into: &parsed, folder: dir, mainFile: makefile) { _ in nil }
+        XCTAssertEqual(parsed.targets.map(\.name), ["all", "group"])
+        XCTAssertEqual(parsed.targets.map(\.unknownToMake), [false, false])
+    }
+
+    func testReadErrorFromStderr() {
+        XCTAssertNil(MakeDatabase.readError(stderr: "make: *** No rule to make target ':'.  Stop.\n"))
+        XCTAssertNil(MakeDatabase.readError(stderr: "make: *** No rule to make target `:'.  Stop.\n"))
+        XCTAssertNil(MakeDatabase.readError(stderr: "Makefile:3: warning: overriding recipe for target 'a'\n"))
+        XCTAssertEqual(MakeDatabase.readError(stderr: "Makefile:2: *** ENV is required.  Stop.\n"),
+                       "Makefile:2: *** ENV is required.  Stop.")
+    }
+
+    func testEnglishMessagesKeepsEncoding() {
+        let env = ProcessRunner.englishMessages(["LC_ALL": "ru_RU.UTF-8", "LANGUAGE": "ru", "PATH": "/bin"])
+        XCTAssertEqual(env, ["LC_CTYPE": "ru_RU.UTF-8", "LC_MESSAGES": "C", "PATH": "/bin"])
+    }
 }

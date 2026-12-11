@@ -96,6 +96,10 @@ struct OutputTextView: NSViewRepresentable {
             rebuild(storage, c)
             c.sessionID = session.id
             session.resize(columns: tv.columns)
+            // Ширина могла посчитаться раньше, чем появился обработчик: передаём её проекту для следующих
+            // запусков (после прохода обновления, чтобы не менять состояние посреди него).
+            let columns = tv.columns
+            DispatchQueue.main.async { columnsChanged(columns) }
             tv.outputChanged()
             tv.scrollToEndOfDocument(nil)
             return
@@ -477,7 +481,9 @@ final class TerminalTextView: NSTextView {
         guard multiLine else { return sendPasted(text) }
         let alert = NSAlert()
         alert.messageText = L("Вставить несколько строк?")
-        alert.informativeText = L("Строк в тексте: %@. Каждая уйдёт в команду как отдельный ответ с Enter.", lines.count)
+        // Завершающий перевод строки не добавляет строку: «a⏎b⏎» — это две строки.
+        let count = lines.last?.isEmpty == true ? lines.count - 1 : lines.count
+        alert.informativeText = L("Строк в тексте: %@. Каждая уйдёт в команду как отдельный ответ с Enter.", count)
         alert.addButton(withTitle: L("Вставить"))
         alert.addButton(withTitle: L("Отмена"))
         runSheet(alert) { [weak self] response in

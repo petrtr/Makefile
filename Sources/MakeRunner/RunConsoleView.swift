@@ -81,7 +81,7 @@ struct RunConsoleView: View {
                 } label: {
                     Label(L("Ещё раз"), systemImage: "arrow.clockwise")
                 }
-                .help(L("Запустить %@ снова (⇧⌘R)", session.commandLine))
+                .help(L("Запустить %@ снова (⇧⌘R)", session.redactedCommandLine))
             }
 
             Button {
@@ -131,10 +131,10 @@ struct RunConsoleView: View {
         let formatter = DateFormatter()
         formatter.dateFormat = "yyyy-MM-dd HH-mm-ss"
         let stamp = formatter.string(from: session.startedAt)
-        panel.nameFieldStringValue = "\(session.target.isEmpty ? "make" : session.target) \(stamp).log"
+        panel.nameFieldStringValue = "\(session.title) \(stamp).log"
         panel.directoryURL = project.folder
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        let header = "$ \(session.commandLine)\n# \(project.url.path)\n\n"
+        let header = "$ \(session.redactedCommandLine)\n# \(project.url.path)\n\n"
         do {
             try (header + session.plainText).write(to: url, atomically: true, encoding: .utf8)
         } catch {
@@ -212,7 +212,7 @@ private struct RunPickerLabel: View {
     @ObservedObject var session: RunSession
 
     var body: some View {
-        Text("\(session.target) · \(session.startedAt.formatted(date: .omitted, time: .standard))\(suffix)")
+        Text("\(session.title) · \(session.startedAt.formatted(date: .omitted, time: .standard))\(suffix)")
     }
 
     private var suffix: String {

@@ -35,6 +35,8 @@ Run:
   the output (it hides input when a password is requested), or click the output and type there as in Terminal.
   Stop works like Ctrl+C and then force-quits the command if it does not stop;
 - if make has exited but background processes it started are still running, the panel offers to stop them;
+- quitting the app or closing a file with commands running asks first; on quit the commands get SIGTERM,
+  and whatever is still running after 3 seconds is killed;
 - find in output (⌘F), copy, save to a file, or clear the output; past runs are in the panel's menu;
 - a notification when a long run (10 s or more) finishes while you are in another app, and the number of
   running commands on the Dock icon;
@@ -48,7 +50,8 @@ Parameters, history and favorites:
   of the final command. Parameters are remembered per target and apply to every run;
 - the last 50 runs of each Makefile in its overview, with result, time, duration and "Repeat". Parameters
   and history are stored in the app's settings as plain text, but values of variables like `TOKEN`,
-  `PASSWORD`, `SECRET` and `KEY` are not saved in the history;
+  `PASSWORD`, `SECRET` and `KEY` (including `authToken`, `DBPASSWORD`) are not saved in the history
+  and show as `•••` in notifications and saved logs;
 - favorite targets at the top of the list.
 
 Faster:
@@ -74,7 +77,7 @@ Requires Xcode or the Command Line Tools (Swift 5.9+) and macOS 13+.
 make app       # build build/MakeRunner.app (with icon and ad-hoc signature)
 make run       # build and open with Examples/Makefile
 make install   # install to ~/Applications
-make test      # run the tests (same as swift test)
+make test      # run the tests (swift test, with warnings as errors as in CI)
 make zip ARCHS="arm64 x86_64" VERSION=1.0.0                        # universal app in build/MakeRunner.zip
 make notarize SIGN_ID="Developer ID Application: Name (TEAMID)"    # needs NOTARY_APPLE_ID, NOTARY_TEAM_ID, NOTARY_PASSWORD
 ```

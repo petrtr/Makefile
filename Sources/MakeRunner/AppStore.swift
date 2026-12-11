@@ -25,8 +25,6 @@ final class AppStore: ObservableObject {
         projects.first { $0.id == selectedProjectID }
     }
 
-    var hasActiveRuns: Bool { !RunSession.alive.isEmpty }
-
     private let openKey = "openMakefiles"
     private let selectedKey = "selectedMakefile"
 
