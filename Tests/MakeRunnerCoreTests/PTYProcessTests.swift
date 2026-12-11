@@ -76,6 +76,34 @@ final class PTYProcessTests: XCTestCase {
         wait(for: [run.exited], timeout: 10)
     }
 
+    /// start() после closeTerminal() не должен падать: источник чтения не создаётся, конец вывода приходит сразу.
+    func testStartAfterCloseEndsOutput() throws {
+        let pty = try PTYProcess(executable: "/bin/sh", arguments: ["sh", "-c", "sleep 5"],
+                                 environment: ProcessInfo.processInfo.environment, directory: nil,
+                                 columns: 80, rows: 24)
+        pty.closeTerminal()
+        let ended = XCTestExpectation(description: "eof")
+        let exited = XCTestExpectation(description: "exit")
+        let queue = DispatchQueue(label: "test.read")
+        pty.start(queue: queue, onOutput: { _ in },
+                  onOutputEnd: {
+                      dispatchPrecondition(condition: .onQueue(queue))
+                      ended.fulfill()
+                  },
+                  onExit: { _ in exited.fulfill() })
+        // Закрытый терминал даёт SIGHUP; на всякий случай — и SIGKILL.
+        pty.signalGroup(SIGKILL)
+        wait(for: [ended, exited], timeout: 5)
+    }
+
+    /// После завершения процесса сигнал не уходит ни ему, ни (через повторно выданный pid) чужому процессу.
+    func testSignalGroupAfterExitIsHarmless() throws {
+        let run = try Run("exit 0")
+        wait(for: [run.exited], timeout: 5)
+        run.pty.signalGroup(SIGTERM)
+        XCTAssertFalse(run.pty.isGroupAlive)
+    }
+
     func testWorkingDirectory() throws {
         let run = try Run("pwd -P", directory: "/usr/bin")
         wait(for: [run.exited, run.outputEnded], timeout: 5)

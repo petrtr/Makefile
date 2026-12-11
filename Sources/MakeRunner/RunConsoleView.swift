@@ -146,6 +146,9 @@ struct RunConsoleView: View {
             .font(.system(.body, design: .monospaced))
             .focused($inputFocused)
             .onAppear(perform: focusIfRequested)
+            .onChange(of: inputFocused) { focused in
+                if focused { session.refreshPasswordHint() }
+            }
             .onSubmit {
                 session.sendLine(input)
                 input = ""

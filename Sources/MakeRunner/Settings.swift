@@ -100,7 +100,7 @@ struct SettingsView: View {
                         .font(.callout)
                     Spacer()
                     Button(trustReset ? L("Сброшено") : L("Сбросить доверие")) {
-                        UserDefaults.standard.removeObject(forKey: "trustedMakefiles")
+                        AppStore.shared.resetTrust()
                         trustReset = true
                     }
                     .disabled(trustReset)

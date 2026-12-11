@@ -186,3 +186,4 @@
 "Неверное имя переменной" = "Invalid variable name";
 "make не ответил за 10 секунд" = "make didn't respond within 10 seconds";
 "make не вернул значение" = "make didn't return a value";
+"Папка %@ не найдена: её удалили или переименовали" = "Folder %@ not found: it was deleted or renamed";
