@@ -7,7 +7,7 @@
     <key>CFBundleDisplayName</key>
     <string>MakeRunner</string>
     <key>CFBundleIdentifier</key>
-    <string>local.makerunner.MakeRunner</string>
+    <string>io.github.petrtr.MakeRunner</string>
     <key>CFBundleExecutable</key>
     <string>MakeRunner</string>
     <key>CFBundleIconFile</key>

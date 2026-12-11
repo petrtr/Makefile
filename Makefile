@@ -2,14 +2,24 @@ APP_NAME    ?= MakeRunner
 CONFIG      ?= release
 # Подпись: «-» — локальная (ad-hoc). Для публикации: SIGN_ID="Developer ID Application: …"
 SIGN_ID     ?= -
+# Архитектуры: пусто — только текущая; "arm64 x86_64" — универсальное приложение (нужен Xcode)
+ARCHS       ?=
+# Версия в Info.plist при выпуске (VERSION=1.0.0 BUILD_NUMBER=12); пусто — как в Resources/Info.plist
+VERSION     ?=
+BUILD_NUMBER ?=
 APP_BUNDLE  := build/$(APP_NAME).app
+ZIP         := build/$(APP_NAME).zip
 ICONSET     := build/AppIcon.iconset
 ICNS        := build/AppIcon.icns
 INSTALL_DIR ?= $(HOME)/Applications
 LSREGISTER  := /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+PLISTBUDDY  := /usr/libexec/PlistBuddy
+SWIFT_FLAGS := -c $(CONFIG) $(foreach a,$(ARCHS),--arch $(a))
+# Подписи Developer ID нужны hardened runtime и метка времени, иначе Apple не примет приложение на нотаризацию
+CODESIGN_FLAGS := $(if $(filter -,$(SIGN_ID)),,--options runtime --timestamp)
 
 .DEFAULT_GOAL := help
-.PHONY: help build app run install clean
+.PHONY: help build app zip notarize run install clean
 
 ##@ Разработка
 
@@ -17,7 +27,7 @@ help: ## Показать список целей
 	@grep -E '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-10s %s\n", $$1, $$2}'
 
 build: ## Скомпилировать исполняемый файл (swift build)
-	swift build -c $(CONFIG)
+	swift build $(SWIFT_FLAGS)
 
 # Иконка .icns из PNG 1024×1024 (sips и iconutil есть в любой macOS)
 $(ICNS): Resources/AppIcon.png
@@ -33,12 +43,18 @@ $(ICNS): Resources/AppIcon.png
 app: build $(ICNS) ## Собрать MakeRunner.app в папке build/
 	rm -rf "$(APP_BUNDLE)"
 	mkdir -p "$(APP_BUNDLE)/Contents/MacOS" "$(APP_BUNDLE)/Contents/Resources"
-	cp "$$(swift build -c $(CONFIG) --show-bin-path)/$(APP_NAME)" "$(APP_BUNDLE)/Contents/MacOS/$(APP_NAME)"
+	cp "$$(swift build $(SWIFT_FLAGS) --show-bin-path)/$(APP_NAME)" "$(APP_BUNDLE)/Contents/MacOS/$(APP_NAME)"
 	cp Resources/Info.plist "$(APP_BUNDLE)/Contents/Info.plist"
+	$(if $(VERSION),$(PLISTBUDDY) -c "Set :CFBundleShortVersionString $(VERSION)" "$(APP_BUNDLE)/Contents/Info.plist")
+	$(if $(BUILD_NUMBER),$(PLISTBUDDY) -c "Set :CFBundleVersion $(BUILD_NUMBER)" "$(APP_BUNDLE)/Contents/Info.plist")
 	cp "$(ICNS)" "$(APP_BUNDLE)/Contents/Resources/AppIcon.icns"
 	cp -R Resources/en.lproj Resources/ru.lproj "$(APP_BUNDLE)/Contents/Resources/"
-	codesign --force --sign "$(SIGN_ID)" "$(APP_BUNDLE)"
+	codesign --force $(CODESIGN_FLAGS) --sign "$(SIGN_ID)" "$(APP_BUNDLE)"
 	@echo "Готово: $(APP_BUNDLE)"
+
+zip: app ## Упаковать приложение в build/MakeRunner.zip
+	ditto -c -k --keepParent "$(APP_BUNDLE)" "$(ZIP).tmp"
+	mv -f "$(ZIP).tmp" "$(ZIP)"
 
 # Из самого MakeRunner (переменная MAKERUNNER=1) приложение не перезапускаем: оно закрыло бы само себя
 run: app ## Собрать и открыть приложение с примером Makefile
@@ -57,3 +73,15 @@ install: app ## Установить в ~/Applications (INSTALL_DIR=...)
 
 clean: ## Удалить результаты сборки
 	rm -rf .build build
+
+##@ Выпуск
+
+# Нужны подпись Developer ID (SIGN_ID=...) и переменные окружения NOTARY_APPLE_ID, NOTARY_TEAM_ID
+# и NOTARY_PASSWORD (пароль приложения, созданный на account.apple.com)
+notarize: zip ## Нотаризовать в Apple и прикрепить билет (нужен Developer ID)
+	@test "$(SIGN_ID)" != "-" || { echo 'Нужна подпись Developer ID: make notarize SIGN_ID="Developer ID Application: …"'; exit 1; }
+	xcrun notarytool submit "$(ZIP)" --wait \
+	  --apple-id "$$NOTARY_APPLE_ID" --team-id "$$NOTARY_TEAM_ID" --password "$$NOTARY_PASSWORD"
+	xcrun stapler staple "$(APP_BUNDLE)"
+	ditto -c -k --keepParent "$(APP_BUNDLE)" "$(ZIP).tmp"
+	mv -f "$(ZIP).tmp" "$(ZIP)"

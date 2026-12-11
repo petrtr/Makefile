@@ -85,8 +85,31 @@ make app SIGN_ID="Developer ID Application: …"   # подписать свои
 
 [GitHub Actions](https://github.com/petrtr/Makefile/actions) запускает `make app` при каждом push в
 `main` и обновлении pull request. Сборку также можно запустить вручную через **Run workflow**.
-В разделе **Artifacts** выбранного запуска доступны ZIP-архивы с `MakeRunner.app` для Apple Silicon
-(`arm64`) и Intel (`x86_64`). Приложение использует ad-hoc подпись.
+Сборки из `main` лежат в разделе **Artifacts** выбранного запуска: ZIP с универсальным `MakeRunner.app`
+(Apple Silicon и Intel) с ad-hoc подписью.
+
+### Выпуск версии
+
+```sh
+git tag v1.0.0 && git push origin v1.0.0
+```
+
+Workflow **Release** соберёт универсальное приложение с версией из тега, прогонит тесты и создаст
+черновик релиза на GitHub. В релизе будут `MakeRunner-1.0.0.zip`, его SHA-256 и готовый Homebrew cask
+`makerunner.rb`. Черновик нужно проверить и опубликовать вручную.
+
+Подпись и нотаризация включаются сами, когда в секретах репозитория есть сертификат Developer ID
+и учётные данные Apple (список секретов в начале `.github/workflows/release.yml`). Без них приложение
+подписано ad-hoc. Такое приложение из интернета macOS откроет только после подтверждения: при первом запуске
+откройте **Системные настройки → Конфиденциальность и безопасность** и нажмите **Всё равно открыть**.
+Homebrew с версии 5 тоже не обходит эту проверку, поэтому cask имеет смысл публиковать после нотаризации.
+
+Локально то же самое:
+
+```sh
+make zip ARCHS="arm64 x86_64" VERSION=1.0.0                       # универсальное приложение в build/MakeRunner.zip
+make notarize SIGN_ID="Developer ID Application: Имя (TEAMID)"     # нужны NOTARY_APPLE_ID, NOTARY_TEAM_ID, NOTARY_PASSWORD
+```
 
 ## Известные ограничения
 

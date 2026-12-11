@@ -1,0 +1,151 @@
+name: Release
+
+# Тег vX.Y.Z собирает универсальное приложение (Apple Silicon + Intel) и создаёт черновик релиза.
+# Если в секретах репозитория есть сертификат Developer ID, приложение подписывается,
+# а при наличии учётных данных Apple ещё и нотаризуется. Без них подпись ad-hoc.
+#
+# Секреты (Settings → Secrets and variables → Actions):
+#   MACOS_CERTIFICATE_P12       сертификат «Developer ID Application» с ключом, .p12 в base64
+#   MACOS_CERTIFICATE_PASSWORD  пароль от .p12
+#   MACOS_SIGN_ID               имя сертификата: "Developer ID Application: Имя (TEAMID)"
+#   NOTARY_APPLE_ID             Apple ID для нотаризации
+#   NOTARY_TEAM_ID              Team ID
+#   NOTARY_PASSWORD             пароль приложения для этого Apple ID
+
+on:
+  push:
+    tags:
+      - "v*"
+  # Пробная сборка без релиза: вручную или при изменении самого процесса выпуска.
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - Makefile
+      - packaging/**
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Universal app
+    runs-on: macos-26-intel
+    timeout-minutes: 30
+    env:
+      HAS_CERT: ${{ secrets.MACOS_CERTIFICATE_P12 != '' }}
+      HAS_NOTARY: ${{ secrets.NOTARY_APPLE_ID != '' }}
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Determine version
+        id: version
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            version="${GITHUB_REF_NAME#v}"
+            if ! [[ "$version" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]; then
+              echo "::error::Тег должен выглядеть как v1.2 или v1.2.3, а не $GITHUB_REF_NAME"
+              exit 1
+            fi
+          else
+            version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Resources/Info.plist)"
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "Версия: $version"
+
+      - name: Run tests
+        run: swift test
+
+      - name: Import signing certificate
+        if: env.HAS_CERT == 'true'
+        env:
+          CERTIFICATE_P12: ${{ secrets.MACOS_CERTIFICATE_P12 }}
+          CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+        run: |
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          keychain_password="$(uuidgen)"
+          echo "$CERTIFICATE_P12" | base64 --decode > "$RUNNER_TEMP/certificate.p12"
+          security create-keychain -p "$keychain_password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$keychain_password" "$keychain"
+          security import "$RUNNER_TEMP/certificate.p12" -P "$CERTIFICATE_PASSWORD" -A -t cert -f pkcs12 -k "$keychain"
+          security set-key-partition-list -S apple-tool:,apple: -k "$keychain_password" "$keychain" >/dev/null
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+
+      - name: Build universal app
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          SIGN_IDENTITY: ${{ secrets.MACOS_SIGN_ID }}
+          NOTARY_APPLE_ID: ${{ secrets.NOTARY_APPLE_ID }}
+          NOTARY_TEAM_ID: ${{ secrets.NOTARY_TEAM_ID }}
+          NOTARY_PASSWORD: ${{ secrets.NOTARY_PASSWORD }}
+        run: |
+          sign="-"
+          goal="zip"
+          if [ "$HAS_CERT" = true ]; then
+            sign="$SIGN_IDENTITY"
+            if [ "$HAS_NOTARY" = true ]; then goal="notarize"; fi
+          fi
+          echo "Подпись: $sign, цель: $goal"
+          make "$goal" ARCHS="arm64 x86_64" VERSION="$VERSION" BUILD_NUMBER="$GITHUB_RUN_NUMBER" SIGN_ID="$sign"
+
+      - name: Verify app
+        run: |
+          app=build/MakeRunner.app
+          archs="$(lipo -archs "$app/Contents/MacOS/MakeRunner")"
+          echo "Архитектуры: $archs"
+          [[ "$archs" == *arm64* && "$archs" == *x86_64* ]] || { echo "::error::Приложение не универсальное"; exit 1; }
+          codesign --verify --deep --strict "$app"
+          test -f "$app/Contents/Resources/en.lproj/Localizable.strings"
+          test -f "$app/Contents/Resources/ru.lproj/Localizable.strings"
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist"
+          if [ "$HAS_CERT" = true ] && [ "$HAS_NOTARY" = true ]; then
+            xcrun stapler validate "$app"
+            spctl --assess --type execute --verbose "$app"
+          fi
+
+      - name: Prepare release files
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          mkdir -p dist
+          cp build/MakeRunner.zip "dist/MakeRunner-$VERSION.zip"
+          sha="$(shasum -a 256 "dist/MakeRunner-$VERSION.zip" | cut -d ' ' -f 1)"
+          echo "$sha  MakeRunner-$VERSION.zip" > "dist/MakeRunner-$VERSION.zip.sha256"
+          sed -e "s/@VERSION@/$VERSION/" -e "s/@SHA256@/$sha/" packaging/homebrew/makerunner.rb.in > dist/makerunner.rb
+          cat dist/makerunner.rb
+
+      - name: Upload release files
+        uses: actions/upload-artifact@v7
+        with:
+          name: release
+          path: dist/
+          if-no-files-found: error
+
+  publish:
+    name: Draft GitHub release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: release
+          path: dist
+
+      - name: Create draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --draft \
+            --title "MakeRunner $VERSION" \
+            --generate-notes

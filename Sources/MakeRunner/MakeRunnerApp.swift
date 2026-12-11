@@ -7,6 +7,10 @@ struct MakeRunnerApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @StateObject private var store = AppStore.shared
 
+    init() {
+        LegacyDefaults.migrate()
+    }
+
     var body: some Scene {
         Window(AppDelegate.windowTitle, id: "main") {
             ContentView()
@@ -135,5 +139,23 @@ enum RunCommands {
     static func stop() {
         guard let run = project?.activeRun, run.state.isActive || run.processAlive else { return NSSound.beep() }
         run.stop()
+    }
+}
+
+/// До выпуска приложение называлось local.makerunner.MakeRunner. Настройки, история и доверенные файлы
+/// лежали под этим именем: один раз переносим их, не затирая уже сохранённое под новым.
+enum LegacyDefaults {
+    static let oldDomain = "local.makerunner.MakeRunner"
+    private static let doneKey = "migratedFromLegacyDomain"
+
+    static func migrate() {
+        let defaults = UserDefaults.standard
+        guard !defaults.bool(forKey: doneKey) else { return }
+        defaults.set(true, forKey: doneKey)
+        guard Bundle.main.bundleIdentifier != oldDomain,
+              let old = defaults.persistentDomain(forName: oldDomain) else { return }
+        for (key, value) in old where defaults.object(forKey: key) == nil {
+            defaults.set(value, forKey: key)
+        }
     }
 }
