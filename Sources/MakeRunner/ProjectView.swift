@@ -69,7 +69,7 @@ struct ProjectView: View {
         // Избранное — наверху, в порядке добавления; в остальных группах его не повторяем.
         let favorites = project.memory.favorites.compactMap { name in filtered.first { $0.name == name } }
         if !favorites.isEmpty {
-            result.append(TargetGroup(id: "favorites", title: "Избранное", targets: favorites))
+            result.append(TargetGroup(id: "favorites", title: L("Избранное"), targets: favorites))
         }
         let rest = filtered.filter { !project.isFavorite($0.name) }
         let local = rest.filter { !$0.fromInclude }
@@ -79,7 +79,7 @@ struct ProjectView: View {
             var order: [String] = []
             var bySection: [String: [MakeTarget]] = [:]
             for t in local {
-                let key = t.section ?? "Прочее"
+                let key = t.section ?? L("Прочее")
                 if bySection[key] == nil { order.append(key) }
                 bySection[key, default: []].append(t)
             }
@@ -88,16 +88,16 @@ struct ProjectView: View {
             let documented = local.filter { $0.description != nil }
             let undocumented = local.filter { $0.description == nil }
             if !documented.isEmpty {
-                result.append(TargetGroup(id: "documented", title: "Команды", targets: documented))
+                result.append(TargetGroup(id: "documented", title: L("Команды"), targets: documented))
             }
             if !undocumented.isEmpty {
                 result.append(TargetGroup(id: "undocumented",
-                                          title: documented.isEmpty ? "Цели" : "Без описания",
+                                          title: documented.isEmpty ? L("Цели") : L("Без описания"),
                                           targets: undocumented))
             }
         }
         if !included.isEmpty {
-            result.append(TargetGroup(id: "included", title: "Из подключённых файлов", targets: included))
+            result.append(TargetGroup(id: "included", title: L("Из подключённых файлов"), targets: included))
         }
         return result
     }
@@ -112,7 +112,7 @@ struct ProjectView: View {
     /// Строка над списком: поиск цели и кнопка «Обзор».
     private var sidebarHeader: some View {
         HStack(spacing: 6) {
-            SearchField(text: $project.search, prompt: "Поиск цели")
+            SearchField(text: $project.search, prompt: L("Поиск цели"))
             Button {
                 project.selection = Self.overviewTag
             } label: {
@@ -123,8 +123,8 @@ struct ProjectView: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .help("Обзор Makefile: число целей, переменные, подключённые файлы")
-            .accessibilityLabel("Обзор Makefile")
+            .help(L("Обзор Makefile: число целей, переменные, подключённые файлы"))
+            .accessibilityLabel(L("Обзор Makefile"))
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
@@ -141,15 +141,15 @@ struct ProjectView: View {
         // Двойной клик или Enter по цели — запуск; правый клик — меню.
         .contextMenu(forSelectionType: String.self) { names in
             if let name = names.first, name != Self.overviewTag {
-                Button("Запустить \(name)") { project.run(name, focusInput: true) }
+                Button(L("Запустить %@", name)) { project.run(name, focusInput: true) }
                 if let run = project.latestRun(for: name), run.state.isActive {
-                    Button("Остановить") { run.stop() }
+                    Button(L("Остановить")) { run.stop() }
                 }
-                Button(project.isFavorite(name) ? "Убрать из избранного" : "Добавить в избранное") {
+                Button(project.isFavorite(name) ? L("Убрать из избранного") : L("Добавить в избранное")) {
                     project.toggleFavorite(name)
                 }
                 Divider()
-                Button("Скопировать команду") {
+                Button(L("Скопировать команду")) {
                     let pb = NSPasteboard.general
                     pb.clearContents()
                     pb.setString(project.shellCommand(for: name), forType: .string)
@@ -167,7 +167,7 @@ struct ProjectView: View {
             } else if let error = project.loadError, project.targets.isEmpty {
                 Text(error).foregroundStyle(.red).padding()
             } else if project.targets.isEmpty {
-                Text("Цели не найдены").foregroundStyle(.secondary)
+                Text(L("Цели не найдены")).foregroundStyle(.secondary)
             }
         }
     }
@@ -197,20 +197,20 @@ struct TargetRow: View {
                     Image(systemName: "star.fill")
                         .font(.caption2)
                         .foregroundStyle(.yellow)
-                        .help("Цель по умолчанию: выполняется при запуске make без аргументов")
+                        .help(L("Цель по умолчанию: выполняется при запуске make без аргументов"))
                 }
                 if isFavorite {
                     Image(systemName: "star.fill")
                         .font(.caption2)
                         .foregroundStyle(.yellow.opacity(0.7))
-                        .accessibilityLabel("В избранном")
+                        .accessibilityLabel(L("В избранном"))
                 }
                 if let parameters, parameters.hasOptions {
                     Image(systemName: "slider.horizontal.3")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
-                        .help("Запускается с параметрами: \(parameters.displayCommand)")
-                        .accessibilityLabel("С параметрами")
+                        .help(L("Запускается с параметрами: %@", parameters.displayCommand))
+                        .accessibilityLabel(L("С параметрами"))
                 }
                 Spacer(minLength: 0)
                 if let run { RunBadge(session: run) }
@@ -244,12 +244,12 @@ struct ProjectOverview: View {
 
                 HStack(spacing: 24) {
                     Stat(value: "\(project.targets.count)",
-                         label: Plural.ru(project.targets.count, "цель", "цели", "целей"))
-                    Stat(value: "\(project.targets.filter { $0.description != nil }.count)", label: "с описанием")
+                         label: Plural.word(project.targets.count, L("цель|цели|целей")))
+                    Stat(value: "\(project.targets.filter { $0.description != nil }.count)", label: L("с описанием"))
                     Stat(value: "\(project.variables.count)",
-                         label: Plural.ru(project.variables.count, "переменная", "переменные", "переменных"))
+                         label: Plural.word(project.variables.count, L("переменная|переменные|переменных")))
                     if let goal = project.defaultGoal {
-                        Stat(value: goal, label: "по умолчанию", monospaced: true)
+                        Stat(value: goal, label: L("по умолчанию"), monospaced: true)
                     }
                 }
 
@@ -264,7 +264,7 @@ struct ProjectOverview: View {
                 }
                 if let error = project.databaseError {
                     Label {
-                        Text("make -p не смог прочитать файл, показаны только цели из текста Makefile.\n\(error)")
+                        Text(L("make -p не смог прочитать файл, показаны только цели из текста Makefile.\n%@", error))
                             .textSelection(.enabled)
                     } icon: {
                         Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
@@ -273,16 +273,16 @@ struct ProjectOverview: View {
                 }
 
                 if !project.variables.isEmpty {
-                    DetailSection("Переменные") {
+                    DetailSection(L("Переменные")) {
                         VariablesTable(variables: project.variables)
                     }
                 }
 
                 if !project.includes.isEmpty {
-                    DetailSection("Подключённые файлы") {
+                    DetailSection(L("Подключённые файлы")) {
                         CodeBlock(lines: project.includes)
                         if project.usedMakeDatabase {
-                            Text("Цели из этих файлов получены через make -p. При этом make читает Makefile, выполняет команды $(shell ...) и может пересобрать подключаемые файлы.")
+                            Text(L("Цели из этих файлов получены через make -p. При этом make читает Makefile, выполняет команды $(shell ...) и может пересобрать подключаемые файлы."))
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
@@ -290,12 +290,12 @@ struct ProjectOverview: View {
                 }
 
                 if !project.memory.history.isEmpty {
-                    DetailSection("Последние запуски") {
+                    DetailSection(L("Последние запуски")) {
                         RunHistoryView(project: project)
                     }
                 }
 
-                Text("Выберите цель слева, чтобы увидеть, что она делает.")
+                Text(L("Выберите цель слева, чтобы увидеть, что она делает."))
                     .foregroundStyle(.secondary)
             }
             .padding(24)
@@ -334,21 +334,21 @@ struct RunHistoryView: View {
                     Button {
                         project.run(entry.request, focusInput: true)
                     } label: {
-                        Label("Повторить", systemImage: "arrow.clockwise")
+                        Label(L("Повторить"), systemImage: "arrow.clockwise")
                             .labelStyle(.iconOnly)
                     }
                     .buttonStyle(.borderless)
-                    .help("Запустить снова: \(entry.request.displayCommand)")
+                    .help(L("Запустить снова: %@", entry.request.displayCommand))
                 }
                 .accessibilityElement(children: .combine)
             }
             HStack {
                 if history.count > shown.count {
-                    Button("Показать все (\(history.count))") { showAll = true }
+                    Button(L("Показать все (%@)", history.count)) { showAll = true }
                         .buttonStyle(.link)
                 }
                 Spacer()
-                Button("Очистить историю") { project.clearHistory() }
+                Button(L("Очистить историю")) { project.clearHistory() }
                     .buttonStyle(.link)
             }
             .font(.caption)
@@ -359,11 +359,11 @@ struct RunHistoryView: View {
     private func outcomeIcon(_ outcome: RunHistoryEntry.Outcome) -> some View {
         switch outcome {
         case .succeeded:
-            Image(systemName: "checkmark.circle.fill").foregroundStyle(.green).help("Готово")
+            Image(systemName: "checkmark.circle.fill").foregroundStyle(.green).help(L("Готово"))
         case let .failed(code):
-            Image(systemName: "xmark.circle.fill").foregroundStyle(.red).help("Ошибка, код \(code)")
+            Image(systemName: "xmark.circle.fill").foregroundStyle(.red).help(L("Ошибка, код %@", code))
         case .stopped:
-            Image(systemName: "stop.circle.fill").foregroundStyle(.orange).help("Остановлено")
+            Image(systemName: "stop.circle.fill").foregroundStyle(.orange).help(L("Остановлено"))
         case let .error(message):
             Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.red).help(message)
         }
@@ -376,13 +376,13 @@ struct TrustBanner: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Label("Часть целей может быть в подключённых файлах", systemImage: "questionmark.folder")
+            Label(L("Часть целей может быть в подключённых файлах"), systemImage: "questionmark.folder")
                 .font(.headline)
-            Text("Чтобы их показать, нужно, чтобы make прочитал Makefile. При этом выполняются команды $(shell …) и правила, пересобирающие подключаемые файлы. Разрешайте это только для Makefile, которому доверяете.")
+            Text(L("Чтобы их показать, нужно, чтобы make прочитал Makefile. При этом выполняются команды $(shell …) и правила, пересобирающие подключаемые файлы. Разрешайте это только для Makefile, которому доверяете."))
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
-            Button("Доверять и загрузить") { project.trust() }
+            Button(L("Доверять и загрузить")) { project.trust() }
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -391,15 +391,6 @@ struct TrustBanner: View {
 }
 
 /// Склонение по числу: 1 цель, 2 цели, 5 целей.
-enum Plural {
-    static func ru(_ n: Int, _ one: String, _ few: String, _ many: String) -> String {
-        let n10 = abs(n) % 10, n100 = abs(n) % 100
-        if n10 == 1 && n100 != 11 { return one }
-        if (2...4).contains(n10) && !(12...14).contains(n100) { return few }
-        return many
-    }
-}
-
 /// Разделитель между карточкой и панелью вывода: тянется мышью, высота панели сохраняется.
 struct SplitHandle: View {
     @Binding var height: Double
@@ -430,7 +421,7 @@ struct SplitHandle: View {
                     .onEnded { _ in startHeight = nil }
             )
             .accessibilityElement()
-            .accessibilityLabel("Разделитель панели вывода")
+            .accessibilityLabel(L("Разделитель панели вывода"))
             .accessibilityAdjustableAction { direction in
                 switch direction {
                 case .increment: height += 40

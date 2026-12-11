@@ -36,6 +36,7 @@ app: build $(ICNS) ## Собрать MakeRunner.app в папке build/
 	cp "$$(swift build -c $(CONFIG) --show-bin-path)/$(APP_NAME)" "$(APP_BUNDLE)/Contents/MacOS/$(APP_NAME)"
 	cp Resources/Info.plist "$(APP_BUNDLE)/Contents/Info.plist"
 	cp "$(ICNS)" "$(APP_BUNDLE)/Contents/Resources/AppIcon.icns"
+	cp -R Resources/en.lproj Resources/ru.lproj "$(APP_BUNDLE)/Contents/Resources/"
 	codesign --force --sign "$(SIGN_ID)" "$(APP_BUNDLE)"
 	@echo "Готово: $(APP_BUNDLE)"
 

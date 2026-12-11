@@ -43,14 +43,14 @@ struct RunConsoleView: View {
 
     private var header: some View {
         HStack(spacing: 10) {
-            Picker("Запуск", selection: $project.activeRunID) {
+            Picker(L("Запуск"), selection: $project.activeRunID) {
                 ForEach(project.runs) { run in
                     RunPickerLabel(session: run).tag(Optional(run.id))
                 }
             }
             .labelsHidden()
             .frame(maxWidth: 260)
-            .help("Выбрать запуск")
+            .help(L("Выбрать запуск"))
 
             RunStatusView(session: session)
 
@@ -60,52 +60,52 @@ struct RunConsoleView: View {
                 Button {
                     session.stop()
                 } label: {
-                    Label("Стоп", systemImage: "stop.fill")
+                    Label(L("Стоп"), systemImage: "stop.fill")
                 }
-                .help("Остановить, как Ctrl+C (⌘.)")
+                .help(L("Остановить, как Ctrl+C (⌘.)"))
             } else {
                 Button {
                     project.run(session.request, focusInput: true)
                 } label: {
-                    Label("Ещё раз", systemImage: "arrow.clockwise")
+                    Label(L("Ещё раз"), systemImage: "arrow.clockwise")
                 }
-                .help("Запустить \(session.commandLine) снова (⇧⌘R)")
+                .help(L("Запустить %@ снова (⇧⌘R)", session.commandLine))
             }
 
             Button {
                 output.scrollToEnd()
             } label: {
-                Label("В конец вывода", systemImage: "arrow.down.to.line")
+                Label(L("В конец вывода"), systemImage: "arrow.down.to.line")
                     .labelStyle(.iconOnly)
             }
-            .help("Прокрутить к концу вывода")
+            .help(L("Прокрутить к концу вывода"))
 
             Button {
                 output.toggleFind()
             } label: {
-                Label("Поиск по выводу", systemImage: "magnifyingglass")
+                Label(L("Поиск по выводу"), systemImage: "magnifyingglass")
                     .labelStyle(.iconOnly)
             }
-            .help("Поиск по выводу (⌘F). Повторный щелчок скрывает поиск")
+            .help(L("Поиск по выводу (⌘F). Повторный щелчок скрывает поиск"))
 
             Menu {
-                Button("Скопировать вывод") {
+                Button(L("Скопировать вывод")) {
                     let pb = NSPasteboard.general
                     pb.clearContents()
                     pb.setString(session.plainText, forType: .string)
                 }
-                Button("Сохранить вывод…") { saveOutput() }
-                Button("Очистить вывод") { session.output.clear() }
+                Button(L("Сохранить вывод…")) { saveOutput() }
+                Button(L("Очистить вывод")) { session.output.clear() }
                 Divider()
-                Button("Убрать завершённые запуски") { project.clearFinishedRuns() }
+                Button(L("Убрать завершённые запуски")) { project.clearFinishedRuns() }
             } label: {
-                Label("Ещё", systemImage: "ellipsis.circle")
+                Label(L("Ещё"), systemImage: "ellipsis.circle")
                     .labelStyle(.iconOnly)
             }
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
             .fixedSize()
-            .help("Скопировать, сохранить или очистить вывод")
+            .help(L("Скопировать, сохранить или очистить вывод"))
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
@@ -114,7 +114,7 @@ struct RunConsoleView: View {
     /// Сохраняет вывод запуска в текстовый файл.
     private func saveOutput() {
         let panel = NSSavePanel()
-        panel.title = "Сохранить вывод"
+        panel.title = L("Сохранить вывод")
         panel.allowedContentTypes = [.plainText]
         let formatter = DateFormatter()
         formatter.dateFormat = "yyyy-MM-dd HH-mm-ss"
@@ -137,9 +137,9 @@ struct RunConsoleView: View {
                 .accessibilityHidden(true)
             Group {
                 if session.looksLikePasswordPrompt && !revealSecret {
-                    SecureField("Пароль (Enter — отправить)", text: $input)
+                    SecureField(L("Пароль (Enter — отправить)"), text: $input)
                 } else {
-                    TextField("Ответ команде (Enter — отправить) или щёлкните по выводу и печатайте там", text: $input)
+                    TextField(L("Ответ команде (Enter — отправить) или щёлкните по выводу и печатайте там"), text: $input)
                 }
             }
             .textFieldStyle(.plain)
@@ -152,22 +152,22 @@ struct RunConsoleView: View {
                 revealSecret = false
                 inputFocused = true
             }
-            .accessibilityLabel("Ответ команде")
+            .accessibilityLabel(L("Ответ команде"))
 
             if session.looksLikePasswordPrompt {
                 Button {
                     revealSecret.toggle()
                 } label: {
-                    Label(revealSecret ? "Скрыть ввод" : "Показать ввод",
+                    Label(revealSecret ? L("Скрыть ввод") : L("Показать ввод"),
                           systemImage: revealSecret ? "eye.slash" : "eye")
                         .labelStyle(.iconOnly)
                 }
                 .buttonStyle(.borderless)
-                .help(revealSecret ? "Скрыть набираемый текст" : "Показать набираемый текст")
+                .help(revealSecret ? L("Скрыть набираемый текст") : L("Показать набираемый текст"))
             }
 
             Button("Ctrl+C") { session.sendInterrupt() }
-                .help("Отправить прерывание")
+                .help(L("Отправить прерывание"))
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
@@ -179,11 +179,11 @@ struct RunConsoleView: View {
             Image(systemName: "exclamationmark.triangle")
                 .foregroundStyle(.orange)
                 .accessibilityHidden(true)
-            Text("make завершился, но запущенные им фоновые процессы ещё работают")
+            Text(L("make завершился, но запущенные им фоновые процессы ещё работают"))
                 .font(.callout)
             Spacer()
-            Button("Завершить") { session.stop() }
-                .help("Остановить оставшиеся процессы")
+            Button(L("Завершить")) { session.stop() }
+                .help(L("Остановить оставшиеся процессы"))
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
@@ -200,11 +200,11 @@ private struct RunPickerLabel: View {
 
     private var suffix: String {
         switch session.state {
-        case .starting, .running: return " · идёт"
+        case .starting, .running: return L(" · идёт")
         case .finished(0): return " · ✓"
-        case let .finished(code): return " · код \(code)"
-        case .stopped: return " · остановлен"
-        case .failed: return " · ошибка"
+        case let .finished(code): return L(" · код %@", code)
+        case .stopped: return L(" · остановлен")
+        case .failed: return L(" · ошибка")
         }
     }
 }
@@ -241,11 +241,11 @@ struct RunStatusView: View {
 
     private var statusText: String {
         switch session.state {
-        case .starting: return "Запуск…"
-        case .running: return "Выполняется"
-        case .finished(0): return "Готово"
-        case let .finished(code): return "Ошибка, код \(code)"
-        case .stopped: return "Остановлено"
+        case .starting: return L("Запуск…")
+        case .running: return L("Выполняется")
+        case .finished(0): return L("Готово")
+        case let .finished(code): return L("Ошибка, код %@", code)
+        case .stopped: return L("Остановлено")
         case let .failed(message): return message
         }
     }
@@ -260,7 +260,7 @@ struct RunStatusView: View {
 
     static func duration(from start: Date, to end: Date) -> String {
         let seconds = max(0, Int(end.timeIntervalSince(start)))
-        if seconds < 60 { return "\(seconds) с" }
+        if seconds < 60 { return L("%@ с", seconds) }
         return String(format: "%d:%02d", seconds / 60, seconds % 60)
     }
 }
@@ -315,7 +315,7 @@ struct OutputTextView: NSViewRepresentable {
         tv.textColor = .textColor
         tv.textContainerInset = NSSize(width: 6, height: 6)
         tv.font = AnsiParser.font
-        tv.setAccessibilityLabel("Вывод команды")
+        tv.setAccessibilityLabel(L("Вывод команды"))
         // Ссылки `файл:строка` — подчёркнуты, цвет текста свой.
         tv.linkTextAttributes = [
             .underlineStyle: NSUnderlineStyle.single.rawValue,
@@ -719,8 +719,8 @@ final class TerminalTextView: NSTextView {
         if text.utf8.count > Self.maxPaste {
             let alert = NSAlert()
             alert.alertStyle = .warning
-            alert.messageText = "Слишком большой текст для вставки"
-            alert.informativeText = "В команду можно вставить не больше 64 КБ за раз."
+            alert.messageText = L("Слишком большой текст для вставки")
+            alert.informativeText = L("В команду можно вставить не больше 64 КБ за раз.")
             runSheet(alert) { _ in }
             return
         }
@@ -730,10 +730,10 @@ final class TerminalTextView: NSTextView {
         let multiLine = lines.count > 2 || (lines.count == 2 && !lines[1].isEmpty)
         guard multiLine else { return sendPasted(text) }
         let alert = NSAlert()
-        alert.messageText = "Вставить несколько строк?"
-        alert.informativeText = "Текст из \(lines.count) строк уйдёт в команду, каждая строка — как отдельный ответ с Enter."
-        alert.addButton(withTitle: "Вставить")
-        alert.addButton(withTitle: "Отмена")
+        alert.messageText = L("Вставить несколько строк?")
+        alert.informativeText = L("Строк в тексте: %@. Каждая уйдёт в команду как отдельный ответ с Enter.", lines.count)
+        alert.addButton(withTitle: L("Вставить"))
+        alert.addButton(withTitle: L("Отмена"))
         runSheet(alert) { [weak self] response in
             if response == .alertFirstButtonReturn { self?.sendPasted(text) }
         }

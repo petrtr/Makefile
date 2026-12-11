@@ -118,12 +118,12 @@ final class MakefileProject: ObservableObject, Identifiable {
         }
         if askFirst || request.targets.contains(where: memory.needsConfirmation) {
             let alert = NSAlert()
-            alert.messageText = "Запустить \(request.displayCommand)?"
+            alert.messageText = L("Запустить %@?", request.displayCommand)
             alert.informativeText = request.targets.contains(where: memory.needsConfirmation)
-                ? "Для этой цели включено подтверждение перед запуском. Его можно выключить в параметрах запуска цели."
-                : "Enter в списке целей запускает выбранную цель."
-            alert.addButton(withTitle: "Запустить")
-            alert.addButton(withTitle: "Отмена")
+                ? L("Для этой цели включено подтверждение перед запуском. Его можно выключить в параметрах запуска цели.")
+                : L("Enter в списке целей запускает выбранную цель.")
+            alert.addButton(withTitle: L("Запустить"))
+            alert.addButton(withTitle: L("Отмена"))
             guard alert.runModal() == .alertFirstButtonReturn else { return }
         }
         let session = RunSession(request: request, makefile: url)
@@ -225,7 +225,7 @@ final class MakefileProject: ObservableObject, Identifiable {
         }.value
         guard generation == myGeneration else { return }
         guard var parsed = parsedOrNil else {
-            loadError = "Не удалось прочитать файл \(url.lastPathComponent)"
+            loadError = L("Не удалось прочитать файл %@", url.lastPathComponent)
             return
         }
         loadError = nil
@@ -315,7 +315,7 @@ final class MakefileProject: ObservableObject, Identifiable {
         do {
             let r = try await ProcessRunner.make(["-n", target], makefile: url, timeout: 15)
             if r.timedOut {
-                state = .failed("make -n не ответил за 15 секунд")
+                state = .failed(L("make -n не ответил за 15 секунд"))
             } else {
                 let output = [r.stdout, r.stderr].filter { !$0.isEmpty }.joined(separator: "\n")
                 state = .done(output: output.trimmingCharacters(in: .whitespacesAndNewlines), status: r.status)
@@ -441,7 +441,7 @@ final class AppStore: ObservableObject {
         var url = input.standardizedFileURL
         var isDir: ObjCBool = false
         guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir) else {
-            showError("Файл не найден", "\(url.path) не существует или был перемещён.")
+            showError(L("Файл не найден"), L("%@ не существует или был перемещён.", url.path))
             recent.removeAll { $0 == url }
             UserDefaults.standard.set(recent.map(\.path), forKey: recentKey)
             return
@@ -450,8 +450,8 @@ final class AppStore: ObservableObject {
             // Сравниваем точные имена: APFS не различает регистр, и fileExists("makefile") верно и для Makefile.
             let names = (try? FileManager.default.contentsOfDirectory(atPath: url.path)) ?? []
             guard let name = Self.makefileNames.first(where: { names.contains($0) }) else {
-                showError("В папке нет Makefile",
-                          "В «\(url.lastPathComponent)» нет файла GNUmakefile, makefile или Makefile.")
+                showError(L("В папке нет Makefile"),
+                          L("В «%@» нет файла GNUmakefile, makefile или Makefile.", url.lastPathComponent))
                 return
             }
             url = url.appendingPathComponent(name)
@@ -475,10 +475,10 @@ final class AppStore: ObservableObject {
     func close(_ project: MakefileProject) {
         if project.hasActiveRuns {
             let alert = NSAlert()
-            alert.messageText = "Остановить запущенные цели?"
-            alert.informativeText = "В «\(project.displayName)» ещё идут команды. При закрытии они будут остановлены."
-            alert.addButton(withTitle: "Остановить и закрыть")
-            alert.addButton(withTitle: "Отмена")
+            alert.messageText = L("Остановить запущенные цели?")
+            alert.informativeText = L("В «%@» ещё идут команды. При закрытии они будут остановлены.", project.displayName)
+            alert.addButton(withTitle: L("Остановить и закрыть"))
+            alert.addButton(withTitle: L("Отмена"))
             guard alert.runModal() == .alertFirstButtonReturn else { return }
         }
         project.close()
@@ -489,7 +489,7 @@ final class AppStore: ObservableObject {
 
     func showOpenPanel() {
         let panel = NSOpenPanel()
-        panel.title = "Выберите Makefile или папку с ним"
+        panel.title = L("Выберите Makefile или папку с ним")
         panel.canChooseFiles = true
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = true

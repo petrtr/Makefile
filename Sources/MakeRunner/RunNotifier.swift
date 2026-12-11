@@ -31,11 +31,11 @@ enum RunNotifier {
 
     private static func title(for state: RunSession.State) -> String {
         switch state {
-        case .finished(0): return "Готово"
-        case let .finished(code): return "Ошибка, код \(code)"
-        case .stopped: return "Остановлено"
-        case .failed: return "Не удалось запустить"
-        case .starting, .running: return "Выполняется"
+        case .finished(0): return L("Готово")
+        case let .finished(code): return L("Ошибка, код %@", code)
+        case .stopped: return L("Остановлено")
+        case .failed: return L("Не удалось запустить")
+        case .starting, .running: return L("Выполняется")
         }
     }
 

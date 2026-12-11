@@ -24,21 +24,21 @@ struct ContentView: View {
                             Text(p.displayName).tag(Optional(p.id))
                         }
                     }
-                    .help("Переключить Makefile")
+                    .help(L("Переключить Makefile"))
                 }
                 Button { store.showOpenPanel() } label: {
-                    Label("Открыть", systemImage: "folder")
+                    Label(L("Открыть"), systemImage: "folder")
                 }
-                .help("Открыть Makefile (⌘O)")
+                .help(L("Открыть Makefile (⌘O)"))
                 if let p = store.selectedProject {
                     Button { Task { await p.reload() } } label: {
-                        Label("Перечитать", systemImage: "arrow.clockwise")
+                        Label(L("Перечитать"), systemImage: "arrow.clockwise")
                     }
-                    .help("Перечитать Makefile (⌘R)")
+                    .help(L("Перечитать Makefile (⌘R)"))
                     Button { store.close(p) } label: {
-                        Label("Закрыть", systemImage: "xmark")
+                        Label(L("Закрыть"), systemImage: "xmark")
                     }
-                    .help("Закрыть этот Makefile")
+                    .help(L("Закрыть этот Makefile"))
                 }
             }
         }
@@ -74,15 +74,15 @@ struct WelcomeView: View {
                 .foregroundStyle(.secondary)
             Text("MakeRunner")
                 .font(.largeTitle.weight(.semibold))
-            Text("Перетащите сюда Makefile или папку проекта")
+            Text(L("Перетащите сюда Makefile или папку проекта"))
                 .foregroundStyle(.secondary)
             // ⌘O задан в меню «Файл»: второй такой же шорткат здесь конфликтовал бы.
-            Button("Открыть Makefile…") { store.showOpenPanel() }
+            Button(L("Открыть Makefile…")) { store.showOpenPanel() }
                 .controlSize(.large)
 
             if !store.recent.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("Недавние")
+                    Text(L("Недавние"))
                         .font(.headline)
                         .padding(.top, 12)
                     ForEach(store.recent, id: \.self) { url in

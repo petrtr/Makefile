@@ -58,7 +58,7 @@ enum EditorLauncher {
             }
             guard p.terminationStatus != 0 else { return }
             let message = String(decoding: errors.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-            let text = message.isEmpty ? "Код завершения \(p.terminationStatus)" : message
+            let text = message.isEmpty ? L("Код завершения %@", p.terminationStatus) : message
             Task { @MainActor in report(script, text) }
         }
     }
@@ -67,8 +67,8 @@ enum EditorLauncher {
     private static func report(_ script: String, _ message: String) {
         let alert = NSAlert()
         alert.alertStyle = .warning
-        alert.messageText = "Не удалось открыть редактор"
-        alert.informativeText = "Команда: \(script)\n\n\(message.prefix(500))\n\nКоманду можно изменить в настройках (⌘,)."
+        alert.messageText = L("Не удалось открыть редактор")
+        alert.informativeText = L("Команда: %@\n\n%@\n\nКоманду можно изменить в настройках (⌘,).", script, message.prefix(500))
         alert.runModal()
     }
 }
@@ -81,29 +81,29 @@ struct SettingsView: View {
     var body: some View {
         Form {
             Section {
-                TextField("Команда редактора", text: $editorCommand, prompt: Text("code -g {file}:{line}"))
+                TextField(L("Команда редактора"), text: $editorCommand, prompt: Text("code -g {file}:{line}"))
                     .font(.system(.body, design: .monospaced))
-                Text("{file} — путь к файлу, {line} — строка цели. Например: code -g {file}:{line}, subl {file}:{line}, xed -l {line} {file}. Если поле пустое, файл открывается в приложении для текста по умолчанию.")
+                Text(L("{file} — путь к файлу, {line} — строка цели. Например: code -g {file}:{line}, subl {file}:{line}, xed -l {line} {file}. Если поле пустое, файл открывается в приложении для текста по умолчанию."))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             } header: {
-                Text("Открывать Makefile в редакторе")
+                Text(L("Открывать Makefile в редакторе"))
             }
 
             Section {
                 HStack {
-                    Text("make -p разрешён для Makefile, которым вы доверились.")
+                    Text(L("make -p разрешён для Makefile, которым вы доверились."))
                         .font(.callout)
                     Spacer()
-                    Button(trustReset ? "Сброшено" : "Сбросить доверие") {
+                    Button(trustReset ? L("Сброшено") : L("Сбросить доверие")) {
                         UserDefaults.standard.removeObject(forKey: "trustedMakefiles")
                         trustReset = true
                     }
                     .disabled(trustReset)
                 }
             } header: {
-                Text("Доверенные файлы")
+                Text(L("Доверенные файлы"))
             }
         }
         .formStyle(.grouped)
