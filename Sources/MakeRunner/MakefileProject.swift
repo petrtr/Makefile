@@ -46,7 +46,14 @@ final class MakefileProject: ObservableObject, Identifiable {
     @Published private(set) var isTrusted: Bool
 
     /// Что выбрано в списке и что введено в поиск — сохраняется при переключении между файлами.
-    @Published var selection: String? = MakefileProject.overviewTag
+    /// При выборе цели панель вывода переключается на её последний запуск (идущий или завершённый),
+    /// а не остаётся на самом свежем запуске другой цели.
+    @Published var selection: String? = MakefileProject.overviewTag {
+        didSet {
+            guard selection != oldValue, let name = selection, let run = latestRun(for: name) else { return }
+            activeRunID = run.id
+        }
+    }
     @Published var search = ""
     /// Особый пункт выбора «Обзор»: имя не может совпасть с целью make.
     nonisolated static let overviewTag = "\u{1}overview"
