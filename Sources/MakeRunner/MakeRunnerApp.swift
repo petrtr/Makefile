@@ -15,31 +15,31 @@ struct MakeRunnerApp: App {
         }
         .commands {
             CommandGroup(replacing: .newItem) {
-                Button("Открыть Makefile…") { store.showOpenPanel() }
+                Button(L("Открыть Makefile…")) { store.showOpenPanel() }
                     .keyboardShortcut("o")
             }
             CommandGroup(after: .newItem) {
-                Button("Перечитать Makefile") {
+                Button(L("Перечитать Makefile")) {
                     if let p = store.selectedProject { Task { await p.reload() } }
                 }
                 .keyboardShortcut("r")
                 .disabled(store.selectedProject == nil)
             }
-            CommandMenu("Запуск") {
-                Button("Запустить выбранную цель") { RunCommands.runSelected() }
+            CommandMenu(L("Запуск")) {
+                Button(L("Запустить выбранную цель")) { RunCommands.runSelected() }
                     .keyboardShortcut(.return, modifiers: .command)
                     .disabled(store.selectedProject == nil)
-                Button("Запустить снова") { RunCommands.runAgain() }
+                Button(L("Запустить снова")) { RunCommands.runAgain() }
                     .keyboardShortcut("r", modifiers: [.command, .shift])
                     .disabled(store.selectedProject == nil)
-                Button("Остановить") { RunCommands.stop() }
+                Button(L("Остановить")) { RunCommands.stop() }
                     .keyboardShortcut(".", modifiers: .command)
                     .disabled(store.selectedProject == nil)
-                Button("Быстрый запуск…") { store.selectedProject?.showQuickRun = true }
+                Button(L("Быстрый запуск…")) { store.selectedProject?.showQuickRun = true }
                     .keyboardShortcut("k", modifiers: .command)
                     .disabled(store.selectedProject == nil)
                 Divider()
-                Button("Обзор Makefile") { store.selectedProject?.selection = MakefileProject.overviewTag }
+                Button(L("Обзор Makefile")) { store.selectedProject?.selection = MakefileProject.overviewTag }
                     .keyboardShortcut("0", modifiers: .command)
                     .disabled(store.selectedProject == nil)
             }
@@ -80,10 +80,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard !running.isEmpty else { return .terminateNow }
         let names = running.map(\.target).sorted().joined(separator: ", ")
         let alert = NSAlert()
-        alert.messageText = "Остановить запущенные команды и выйти?"
-        alert.informativeText = "Ещё работают: \(names)."
-        alert.addButton(withTitle: "Остановить и выйти")
-        alert.addButton(withTitle: "Отмена")
+        alert.messageText = L("Остановить запущенные команды и выйти?")
+        alert.informativeText = L("Ещё работают: %@.", names)
+        alert.addButton(withTitle: L("Остановить и выйти"))
+        alert.addButton(withTitle: L("Отмена"))
         return alert.runModal() == .alertFirstButtonReturn ? .terminateNow : .terminateCancel
     }
 

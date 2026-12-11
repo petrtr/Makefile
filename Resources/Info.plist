@@ -19,9 +19,10 @@
     <key>CFBundleVersion</key>
     <string>2</string>
     <key>CFBundleDevelopmentRegion</key>
-    <string>ru</string>
+    <string>en</string>
     <key>CFBundleLocalizations</key>
     <array>
+        <string>en</string>
         <string>ru</string>
     </array>
     <key>LSApplicationCategoryType</key>
@@ -51,7 +52,7 @@
         <!-- Файл без расширения и папка проекта: только перетаскиванием на иконку, без претензий на роль. -->
         <dict>
             <key>CFBundleTypeName</key>
-            <string>Папка или файл без расширения</string>
+            <string>Folder or file without extension</string>
             <key>CFBundleTypeRole</key>
             <string>Viewer</string>
             <key>LSHandlerRank</key>

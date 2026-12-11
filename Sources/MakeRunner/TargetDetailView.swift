@@ -23,31 +23,31 @@ struct TargetDetailView: View {
                 descriptionBlock
 
                 if !target.dependencies.isEmpty {
-                    DetailSection("Сначала выполнит") {
+                    DetailSection(L("Сначала выполнит")) {
                         dependencies
                     }
                 }
 
-                DetailSection("Параметры запуска") {
+                DetailSection(L("Параметры запуска")) {
                     RunParametersView(project: project, target: target.name, candidates: parameterVariables)
                 }
 
                 if !target.targetVariables.isEmpty {
-                    DetailSection("Переменные только для этой цели") {
+                    DetailSection(L("Переменные только для этой цели")) {
                         CodeBlock(lines: target.targetVariables)
                     }
                 }
 
-                DetailSection("Рецепт") {
+                DetailSection(L("Рецепт")) {
                     if target.recipe.isEmpty {
-                        Text("Своих команд нет, цель только запускает зависимости.")
+                        Text(L("Своих команд нет, цель только запускает зависимости."))
                             .foregroundStyle(.secondary)
                     } else {
                         CodeBlock(lines: target.recipe)
                     }
                 }
 
-                DetailSection("Что выполнится") {
+                DetailSection(L("Что выполнится")) {
                     dryRun
                 }
             }
@@ -63,7 +63,7 @@ struct TargetDetailView: View {
             Text(target.name)
                 .font(.system(.largeTitle, design: .monospaced).weight(.semibold))
                 .textSelection(.enabled)
-            if target.name == project.defaultGoal { Badge("по умолчанию", color: .yellow) }
+            if target.name == project.defaultGoal { Badge(L("по умолчанию"), color: .yellow) }
             if target.isPhony { Badge("phony", color: .blue) }
             if let file = target.sourceFile { Badge(file, color: .purple) }
             Spacer()
@@ -71,29 +71,29 @@ struct TargetDetailView: View {
                 project.toggleFavorite(target.name)
             } label: {
                 let favorite = project.isFavorite(target.name)
-                Label(favorite ? "Убрать из избранного" : "В избранное", systemImage: favorite ? "star.fill" : "star")
+                Label(favorite ? L("Убрать из избранного") : L("В избранное"), systemImage: favorite ? "star.fill" : "star")
                     .labelStyle(.iconOnly)
                     .foregroundStyle(favorite ? Color.yellow : Color.secondary)
             }
             .buttonStyle(.borderless)
-            .help(project.isFavorite(target.name) ? "Убрать из избранного" : "Добавить в избранное: цель будет наверху списка")
+            .help(project.isFavorite(target.name) ? L("Убрать из избранного") : L("Добавить в избранное: цель будет наверху списка"))
             RunButton(project: project, target: target.name, session: project.latestRun(for: target.name))
             Button {
                 let pb = NSPasteboard.general
                 pb.clearContents()
                 pb.setString(project.shellCommand(for: target.name), forType: .string)
             } label: {
-                Label("Копировать команду", systemImage: "doc.on.doc")
+                Label(L("Копировать команду"), systemImage: "doc.on.doc")
             }
-            .help("Скопировать «\(project.shellCommand(for: target.name))»")
-            .accessibilityLabel("Копировать команду")
+            .help(L("Скопировать «%@»", project.shellCommand(for: target.name)))
+            .accessibilityLabel(L("Копировать команду"))
             Button {
                 project.openInEditor(file: target.sourceFile, line: target.line)
             } label: {
-                Label("Открыть файл", systemImage: "square.and.pencil")
+                Label(L("Открыть файл"), systemImage: "square.and.pencil")
             }
-            .help(target.line.map { "Открыть \(target.sourceFile ?? project.url.lastPathComponent) в редакторе на строке \($0)" }
-                  ?? "Открыть \(target.sourceFile ?? project.url.lastPathComponent) в редакторе")
+            .help(target.line.map { L("Открыть %@ в редакторе на строке %@", target.sourceFile ?? project.url.lastPathComponent, $0) }
+                  ?? L("Открыть %@ в редакторе", target.sourceFile ?? project.url.lastPathComponent))
         }
     }
 
@@ -104,11 +104,11 @@ struct TargetDetailView: View {
                 .font(.title3)
                 .textSelection(.enabled)
         } else {
-            Text("Описания нет. Его можно добавить комментарием: `\(target.name): ## что делает цель`")
+            Text(markdown: L("Описания нет. Его можно добавить комментарием: `%@: ## что делает цель`", target.name))
                 .foregroundStyle(.secondary)
         }
         if let line = target.line {
-            Text("Строка \(line) в \(target.sourceFile ?? project.url.lastPathComponent)")
+            Text(L("Строка %@ в %@", line, target.sourceFile ?? project.url.lastPathComponent))
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
@@ -124,13 +124,13 @@ struct TargetDetailView: View {
                         } label: {
                             Text(dep).font(.system(.body, design: .monospaced))
                         }
-                        .help(known.description ?? "Перейти к цели")
+                        .help(known.description ?? L("Перейти к цели"))
                     } else {
                         Text(dep)
                             .font(.system(.body, design: .monospaced))
                             .foregroundStyle(.secondary)
                             .padding(.horizontal, 6)
-                            .help("Файл или цель без правила")
+                            .help(L("Файл или цель без правила"))
                     }
                 }
             }
@@ -145,7 +145,7 @@ struct TargetDetailView: View {
                 Button {
                     Task { await project.dryRun(target.name) }
                 } label: {
-                    Label(state == .idle ? "Показать команды (make -n)" : "Обновить",
+                    Label(state == .idle ? L("Показать команды (make -n)") : L("Обновить"),
                           systemImage: "eye")
                 }
                 .disabled(state == .running)
@@ -153,18 +153,18 @@ struct TargetDetailView: View {
             }
             switch state {
             case .idle, .running:
-                Text("Покажет команды вместе с зависимостями и подставленными переменными, ничего не запуская. Учтите: make всё же выполняет строки с $(MAKE) или + и вызовы $(shell ...) в Makefile.")
+                Text(L("Покажет команды вместе с зависимостями и подставленными переменными, ничего не запуская. Учтите: make всё же выполняет строки с $(MAKE) или + и вызовы $(shell ...) в Makefile."))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             case let .done(output, status):
                 if output.isEmpty {
-                    Text("make сообщает, что выполнять нечего (цель уже актуальна).")
+                    Text(L("make сообщает, что выполнять нечего (цель уже актуальна)."))
                         .foregroundStyle(.secondary)
                 } else {
                     CodeBlock(lines: output.components(separatedBy: "\n"))
                 }
                 if status != 0 {
-                    Text("make завершился с кодом \(status)")
+                    Text(L("make завершился с кодом %@", status))
                         .font(.caption)
                         .foregroundStyle(.red)
                 }
@@ -223,7 +223,7 @@ struct VariablesTable: View {
                         .font(.system(.body, design: .monospaced))
                         .foregroundStyle(.secondary)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(v.value.isEmpty ? "(пусто)" : v.value)
+                        Text(v.value.isEmpty ? L("(пусто)") : v.value)
                             .font(.system(.body, design: .monospaced))
                             .textSelection(.enabled)
                         if let d = v.description {
@@ -274,10 +274,10 @@ private struct RunButton: View {
         Button {
             project.run(target, focusInput: true)
         } label: {
-            Label("Запустить", systemImage: "play.fill")
+            Label(L("Запустить"), systemImage: "play.fill")
         }
         .buttonStyle(.borderedProminent)
-        .help("Запустить \(project.parameters(for: target).displayCommand) (⌘↩)")
+        .help(L("Запустить %@ (⌘↩)", project.parameters(for: target).displayCommand))
     }
 
     private struct Inner: View {
@@ -290,19 +290,19 @@ private struct RunButton: View {
                 Button {
                     session.stop()
                 } label: {
-                    Label("Стоп", systemImage: "stop.fill")
+                    Label(L("Стоп"), systemImage: "stop.fill")
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(.red)
-                .help("Остановить, как Ctrl+C")
+                .help(L("Остановить, как Ctrl+C"))
             } else {
                 Button {
                     project.run(target, focusInput: true)
                 } label: {
-                    Label("Запустить", systemImage: "play.fill")
+                    Label(L("Запустить"), systemImage: "play.fill")
                 }
                 .buttonStyle(.borderedProminent)
-                .help("Запустить \(project.parameters(for: target).displayCommand) (⌘↩)")
+                .help(L("Запустить %@ (⌘↩)", project.parameters(for: target).displayCommand))
             }
         }
     }
@@ -356,13 +356,13 @@ struct RunParametersView: View {
                         GridRow {
                             Text(v.name)
                                 .font(.system(.body, design: .monospaced).weight(.medium))
-                            TextField(v.value.isEmpty ? "(пусто)" : v.value, text: knownBinding(v.name))
+                            TextField(v.value.isEmpty ? L("(пусто)") : v.value, text: knownBinding(v.name))
                                 .textFieldStyle(.roundedBorder)
                                 .font(.system(.body, design: .monospaced))
                                 .frame(minWidth: 140, maxWidth: 260)
-                                .accessibilityLabel("Значение \(v.name)")
+                                .accessibilityLabel(L("Значение %@", v.name))
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(v.description ?? "по умолчанию \(v.op) \(v.value.isEmpty ? "(пусто)" : v.value)")
+                                Text(v.description ?? L("по умолчанию %@ %@", v.op, v.value.isEmpty ? L("(пусто)") : v.value))
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                                     .lineLimit(2)
@@ -375,52 +375,52 @@ struct RunParametersView: View {
                             Text(o.name)
                                 .font(.system(.body, design: .monospaced).weight(.medium))
                                 .foregroundStyle(RunRequest.isValidVariableName(o.name) ? Color.primary : Color.red)
-                            TextField("значение", text: customBinding(o.name))
+                            TextField(L("значение"), text: customBinding(o.name))
                                 .textFieldStyle(.roundedBorder)
                                 .font(.system(.body, design: .monospaced))
                                 .frame(minWidth: 140, maxWidth: 260)
-                                .accessibilityLabel("Значение \(o.name)")
+                                .accessibilityLabel(L("Значение %@", o.name))
                             Button {
                                 update { $0.setValue(nil, for: o.name) }
                             } label: {
-                                Label("Убрать \(o.name)", systemImage: "minus.circle")
+                                Label(L("Убрать %@", o.name), systemImage: "minus.circle")
                                     .labelStyle(.iconOnly)
                             }
                             .buttonStyle(.borderless)
-                            .help("Убрать переменную")
+                            .help(L("Убрать переменную"))
                         }
                     }
                 }
             }
 
             HStack(spacing: 6) {
-                TextField("ИМЯ", text: $newName)
+                TextField(L("ИМЯ"), text: $newName)
                     .textFieldStyle(.roundedBorder)
                     .font(.system(.body, design: .monospaced))
                     .frame(width: 130)
-                    .accessibilityLabel("Имя новой переменной")
+                    .accessibilityLabel(L("Имя новой переменной"))
                 Text("=").foregroundStyle(.secondary)
-                TextField("значение", text: $newValue)
+                TextField(L("значение"), text: $newValue)
                     .textFieldStyle(.roundedBorder)
                     .font(.system(.body, design: .monospaced))
                     .frame(maxWidth: 220)
-                    .accessibilityLabel("Значение новой переменной")
+                    .accessibilityLabel(L("Значение новой переменной"))
                     .onSubmit(add)
-                Button("Добавить", action: add)
+                Button(L("Добавить"), action: add)
                     .disabled(!canAdd)
             }
 
             VStack(alignment: .leading, spacing: 4) {
-                Toggle("Пересобрать всё, даже актуальное (-B)", isOn: Binding(
+                Toggle(L("Пересобрать всё, даже актуальное (-B)"), isOn: Binding(
                     get: { request.alwaysMake }, set: { v in update { $0.alwaysMake = v } }))
-                Toggle("Не останавливаться на первой ошибке (-k)", isOn: Binding(
+                Toggle(L("Не останавливаться на первой ошибке (-k)"), isOn: Binding(
                     get: { request.keepGoing }, set: { v in update { $0.keepGoing = v } }))
                 Stepper(value: Binding(get: { request.jobs ?? 1 },
                                        set: { v in update { $0.jobs = v > 1 ? v : nil } }),
                         in: 1...64) {
                     Text((request.jobs ?? 1) > 1
-                         ? "Параллельно: \(request.jobs ?? 1) задач (-j\(request.jobs ?? 1))"
-                         : "Задачи по одной (без -j)")
+                         ? L("Параллельно: %@ (-j%@)", Plural.count(request.jobs ?? 1, L("задача|задачи|задач")), request.jobs ?? 1)
+                         : L("Задачи по одной (без -j)"))
                 }
             }
 
@@ -434,15 +434,15 @@ struct RunParametersView: View {
                     .clipShape(RoundedRectangle(cornerRadius: 5))
                 Spacer()
                 if request.hasOptions || !request.variables.isEmpty {
-                    Button("Сбросить") { project.setParameters(request.withoutOptions, for: target) }
-                        .help("Запускать без переменных и флагов")
+                    Button(L("Сбросить")) { project.setParameters(request.withoutOptions, for: target) }
+                        .help(L("Запускать без переменных и флагов"))
                 }
             }
-            Toggle("Спрашивать подтверждение перед запуском", isOn: Binding(
+            Toggle(L("Спрашивать подтверждение перед запуском"), isOn: Binding(
                 get: { project.needsConfirmation(target) },
                 set: { project.setNeedsConfirmation($0, for: target) }))
-                .help("Для целей вроде deploy и release включено по умолчанию")
-            Text("Параметры запоминаются для этой цели и действуют при каждом её запуске, в том числе двойным щелчком в списке.")
+                .help(L("Для целей вроде deploy и release включено по умолчанию"))
+            Text(L("Параметры запоминаются для этой цели и действуют при каждом её запуске, в том числе двойным щелчком в списке."))
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
@@ -455,19 +455,19 @@ struct RunParametersView: View {
         case .running:
             ProgressView().controlSize(.mini)
         case let .value(value):
-            Text("= " + (value.isEmpty ? "(пусто)" : value))
+            Text("= " + (value.isEmpty ? L("(пусто)") : value))
                 .font(.system(.caption, design: .monospaced))
                 .textSelection(.enabled)
                 .lineLimit(3)
-                .help("Значение, которое make подставит сейчас")
+                .help(L("Значение, которое make подставит сейчас"))
         case let .failed(message):
             Text(message).font(.caption).foregroundStyle(.red).lineLimit(2)
         case nil:
             if project.isTrusted {
-                Button("Вычислить") { Task { await project.evaluate(name) } }
+                Button(L("Вычислить")) { Task { await project.evaluate(name) } }
                     .buttonStyle(.link)
                     .font(.caption)
-                    .help("Спросить у make итоговое значение (с подстановкой $(…) и include)")
+                    .help(L("Спросить у make итоговое значение (с подстановкой $(…) и include)"))
             }
         }
     }
@@ -478,5 +478,12 @@ struct RunParametersView: View {
         update { $0.setValue(newValue, for: name) }
         newName = ""
         newValue = ""
+    }
+}
+
+extension Text {
+    /// Текст с разметкой Markdown (`код`, **жирный**) из уже переведённой строки.
+    init(markdown: String) {
+        self.init((try? AttributedString(markdown: markdown)) ?? AttributedString(markdown))
     }
 }

@@ -24,7 +24,7 @@ struct QuickRunView: View {
         if words.count > 1, words.allSatisfy({ names.contains($0) }) {
             let request = RunRequest(targets: words)
             result.append(Item(id: "multi:" + words.joined(separator: " "), request: request,
-                               title: request.displayCommand, subtitle: "Запустить цели по очереди"))
+                               title: request.displayCommand, subtitle: L("Запустить цели по очереди")))
         }
         // Избранное выше остального при пустом запросе.
         let ordered = query.isEmpty
@@ -44,17 +44,17 @@ struct QuickRunView: View {
                 Image(systemName: "play.circle")
                     .foregroundStyle(.secondary)
                     .accessibilityHidden(true)
-                TextField("Цель для запуска (несколько — через пробел)", text: $query)
+                TextField(L("Цель для запуска (несколько — через пробел)"), text: $query)
                     .textFieldStyle(.plain)
                     .font(.title3)
                     .focused($focused)
                     .onSubmit { if let first = items.first { run(first) } }
-                    .accessibilityLabel("Цель для запуска")
+                    .accessibilityLabel(L("Цель для запуска"))
             }
             .padding(12)
             Divider()
             if items.isEmpty {
-                Text("Нет подходящих целей")
+                Text(L("Нет подходящих целей"))
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, minHeight: 80)
             } else {
@@ -71,9 +71,9 @@ struct QuickRunView: View {
             }
             Divider()
             HStack {
-                Text("Enter — запустить первую, щелчок — любую. Параметры целей учитываются.")
+                Text(L("Enter — запустить первую, щелчок — любую. Параметры целей учитываются."))
                 Spacer()
-                Button("Отмена") { dismiss() }
+                Button(L("Отмена")) { dismiss() }
                     .keyboardShortcut(.cancelAction)
             }
             .font(.caption)

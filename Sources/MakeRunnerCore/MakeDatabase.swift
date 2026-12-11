@@ -38,13 +38,13 @@ public enum MakeDatabase {
         do {
             r = try await ProcessRunner.make(["-prq", ":"], makefile: makefile, timeout: 8)
         } catch {
-            return Result(error: "Не удалось запустить make: \(error.localizedDescription)")
+            return Result(error: L("Не удалось запустить make: %@", error.localizedDescription))
         }
-        if r.timedOut { return Result(error: "make -p не ответил за 8 секунд") }
+        if r.timedOut { return Result(error: L("make -p не ответил за 8 секунд")) }
         var result = parse(r.stdout)
         if !r.stdout.contains("# Files") {
             let message = r.stderr.trimmingCharacters(in: .whitespacesAndNewlines)
-            result.error = message.isEmpty ? "make не вернул список целей" : String(message.prefix(600))
+            result.error = message.isEmpty ? L("make не вернул список целей") : String(message.prefix(600))
         }
         return result
     }

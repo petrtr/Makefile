@@ -98,7 +98,7 @@ public enum MakeVariableEvaluator {
     public static func evaluate(_ name: String, makefile: URL) async -> Result<String, Error> {
         guard let printer = printerMakefile(for: name) else {
             return .failure(NSError(domain: "MakeRunner", code: 1,
-                                    userInfo: [NSLocalizedDescriptionKey: "Неверное имя переменной"]))
+                                    userInfo: [NSLocalizedDescriptionKey: L("Неверное имя переменной")]))
         }
         let printerURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("makerunner-print-\(UUID().uuidString).mk")
@@ -108,12 +108,12 @@ public enum MakeVariableEvaluator {
             let r = try await ProcessRunner.make(arguments(printer: printerURL), makefile: makefile, timeout: 10)
             if r.timedOut {
                 return .failure(NSError(domain: "MakeRunner", code: 2,
-                                        userInfo: [NSLocalizedDescriptionKey: "make не ответил за 10 секунд"]))
+                                        userInfo: [NSLocalizedDescriptionKey: L("make не ответил за 10 секунд")]))
             }
             if let v = value(from: r.stdout) { return .success(v) }
             let message = r.stderr.trimmingCharacters(in: .whitespacesAndNewlines)
             return .failure(NSError(domain: "MakeRunner", code: 3, userInfo: [
-                NSLocalizedDescriptionKey: message.isEmpty ? "make не вернул значение" : String(message.prefix(400)),
+                NSLocalizedDescriptionKey: message.isEmpty ? L("make не вернул значение") : String(message.prefix(400)),
             ]))
         } catch {
             return .failure(error)

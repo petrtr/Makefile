@@ -231,7 +231,7 @@ final class RunSession: ObservableObject, Identifiable, @unchecked Sendable {
                 directory: makefile.deletingLastPathComponent().path,
                 columns: max(40, Self.terminalColumns), rows: Self.terminalRows)
         } catch {
-            finish(.failed("Не удалось запустить make: \(error.localizedDescription)"))
+            finish(.failed(L("Не удалось запустить make: %@", error.localizedDescription)))
             return
         }
 
