@@ -8,6 +8,17 @@ enum RunNotifier {
     /// Запуски короче этого не заслуживают уведомления.
     static let minimumDuration: TimeInterval = 10
 
+    /// Спрашивает разрешение на уведомления при первом запуске цели, пока приложение на экране:
+    /// в момент завершения долгой команды оно обычно в фоне, и запрос там легко пропустить.
+    static func requestAuthorizationIfNeeded() {
+        guard !authorizationRequested, Bundle.main.bundleIdentifier != nil,
+              Bundle.main.bundleURL.pathExtension == "app" else { return }
+        authorizationRequested = true
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
+    }
+
+    private static var authorizationRequested = false
+
     /// Сообщает о завершении, если запуск шёл долго, а пользователь в это время был в другом приложении.
     static func runFinished(_ run: RunSession, duration: TimeInterval, project: String) {
         guard duration >= minimumDuration, !NSApp.isActive else { return }
@@ -23,9 +34,17 @@ enum RunNotifier {
         let request = UNNotificationRequest(identifier: run.id.uuidString, content: content, trigger: nil)
 
         let center = UNUserNotificationCenter.current()
-        center.requestAuthorization(options: [.alert, .sound]) { granted, _ in
-            guard granted else { return }
-            center.add(request)
+        center.getNotificationSettings { settings in
+            switch settings.authorizationStatus {
+            case .authorized, .provisional:
+                center.add(request)
+            case .notDetermined:
+                center.requestAuthorization(options: [.alert, .sound]) { granted, _ in
+                    if granted { center.add(request) }
+                }
+            default:
+                break
+            }
         }
     }
 

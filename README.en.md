@@ -19,8 +19,11 @@ Included files and trust:
 - targets from `include`d files are known only to make itself (`make -prq :`). Reading a Makefile makes
   make run `$(shell ...)` and possibly rebuild included files, that is, run their recipes;
 - so this has to be allowed per Makefile with "Trust and Load". Without it, only targets from the file's own
-  text are shown. Trust can be reset in Settings;
-- `make -n` and of course running a target always read the whole Makefile: use them only on files you trust.
+  text are shown. Trust is tied to the path: if the file changes later (git pull, another branch), make reads
+  the new version. Trusted files are listed in Settings, where trust can be revoked;
+- targets in a conditional branch that is not taken right now (`ifdef CI`) are grayed out for a trusted file;
+- "Show commands" (`make -n`) asks for trust first on an untrusted file, and running a target always reads the
+  whole Makefile: run targets only in files you trust.
 
 Run:
 - "Run" on the target card, ⌘↩, double-click or right-click in the list (Enter in the list asks first);
@@ -35,16 +38,21 @@ Run:
 - find in output (⌘F), copy, save to a file, or clear the output; past runs are in the panel's menu;
 - a notification when a long run (10 s or more) finishes while you are in another app, and the number of
   running commands on the Dock icon;
-- open Makefiles and the output panel height are restored on the next launch.
+- open Makefiles and the output panel height are restored on the next launch; with several files open,
+  ⌘W closes the current one;
+- make runs with your shell's environment (PATH, nvm, pyenv…). Settings show where it came from and can
+  reload it after you edit `.zshrc`.
 
 Parameters, history and favorites:
 - variable values (`make PORT=9000 serve`), custom variables, `-B`, `-k` and `-j N` per target, with a preview
   of the final command. Parameters are remembered per target and apply to every run;
-- the last 50 runs of each Makefile in its overview, with result, time, duration and "Repeat";
+- the last 50 runs of each Makefile in its overview, with result, time, duration and "Repeat". Parameters
+  and history are stored in the app's settings as plain text, but values of variables like `TOKEN`,
+  `PASSWORD`, `SECRET` and `KEY` are not saved in the history;
 - favorite targets at the top of the list.
 
 Faster:
-- Quick Run with ⌘K: type part of a target name ("dpl" finds `deploy`) and press Enter;
+- Quick Run with ⌘K: type part of a target name ("dpl" finds `deploy`), pick with ↑ ↓ and press Enter;
   several names separated by spaces (`clean build`) run together;
 - `file:line` in the output (compiler, make and test errors) is a link that opens the file at that line;
 - for a trusted Makefile, "Evaluate" in the run parameters shows a variable's final value as make sees it.

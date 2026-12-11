@@ -80,6 +80,9 @@ enum EditorLauncher {
 struct SettingsView: View {
     @AppStorage(EditorLauncher.commandKey) private var editorCommand = ""
     @ObservedObject private var store = AppStore.shared
+    /// Откуда взято окружение команд; nil — ещё читается.
+    @State private var environmentSource: ShellEnvironment.Source?
+    @State private var reloadingEnvironment = false
 
     var body: some View {
         Form {
@@ -92,6 +95,23 @@ struct SettingsView: View {
                     .fixedSize(horizontal: false, vertical: true)
             } header: {
                 Text(L("Открывать Makefile в редакторе"))
+            }
+
+            Section {
+                HStack(alignment: .firstTextBaseline) {
+                    Text(environmentSource.map(Self.describe) ?? L("Читается…"))
+                        .font(.callout)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer()
+                    Button(L("Перечитать окружение")) { reloadEnvironment() }
+                        .disabled(reloadingEnvironment || environmentSource == nil)
+                }
+                Text(L("make запускается с переменными окружения вашей оболочки (PATH, nvm, pyenv…). Если вы поменяли .zprofile или .zshrc, перечитайте окружение: изменения подействуют на следующие запуски."))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            } header: {
+                Text(L("Окружение команд"))
             }
 
             Section {
@@ -121,7 +141,37 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
+        .onAppear {
+            DispatchQueue.global(qos: .userInitiated).async {
+                let source = ShellEnvironment.source
+                DispatchQueue.main.async { environmentSource = source }
+            }
+        }
         .frame(width: 520)
         .padding(.vertical, 8)
+    }
+
+    private func reloadEnvironment() {
+        reloadingEnvironment = true
+        environmentSource = nil
+        DispatchQueue.global(qos: .userInitiated).async {
+            ShellEnvironment.reload()
+            let source = ShellEnvironment.source
+            DispatchQueue.main.async {
+                environmentSource = source
+                reloadingEnvironment = false
+            }
+        }
+    }
+
+    private static func describe(_ source: ShellEnvironment.Source) -> String {
+        switch source {
+        case let .interactiveShell(shell):
+            return L("Окружение взято из интерактивной оболочки %@, как в Терминале.", shell)
+        case let .loginShellPath(shell):
+            return L("Интерактивная оболочка %@ не ответила за 6 секунд (например, .zshrc запускает tmux): взят только PATH из login-оболочки, без .zshrc.", shell)
+        case .fallback:
+            return L("Оболочка не ответила: используется PATH приложения и стандартные папки Homebrew.")
+        }
     }
 }

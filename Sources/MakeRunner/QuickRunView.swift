@@ -1,3 +1,4 @@
+import AppKit
 import MakeRunnerCore
 import SwiftUI
 
@@ -8,6 +9,10 @@ struct QuickRunView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var query = ""
     @FocusState private var focused: Bool
+    /// Выбранная строка: ↑ и ↓ двигают её, Enter запускает.
+    @State private var selected = 0
+    /// Перехват ↑ и ↓: в поле ввода они иначе двигали бы курсор.
+    @State private var keyMonitor: Any?
 
     private struct Item: Identifiable {
         let id: String
@@ -52,7 +57,11 @@ struct QuickRunView: View {
                     .textFieldStyle(.plain)
                     .font(.title3)
                     .focused($focused)
-                    .onSubmit { if let first = items.first { run(first) } }
+                    .onSubmit {
+                        let list = items
+                        if list.indices.contains(selected) { run(list[selected]) } else if let first = list.first { run(first) }
+                    }
+                    .onChange(of: query) { _ in selected = 0 }
                     .accessibilityLabel(L("Цель для запуска"))
             }
             .padding(12)
@@ -62,20 +71,24 @@ struct QuickRunView: View {
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, minHeight: 80)
             } else {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 2) {
-                        ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
-                            Button { run(item) } label: { row(item, highlighted: index == 0) }
-                                .buttonStyle(.plain)
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 2) {
+                            ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                                Button { run(item) } label: { row(item, highlighted: index == selected) }
+                                    .buttonStyle(.plain)
+                                    .id(index)
+                            }
                         }
+                        .padding(6)
                     }
-                    .padding(6)
+                    .frame(maxHeight: 320)
+                    .onChange(of: selected) { index in proxy.scrollTo(index) }
                 }
-                .frame(maxHeight: 320)
             }
             Divider()
             HStack {
-                Text(L("Enter — запустить первую, щелчок — любую. Параметры целей учитываются."))
+                Text(L("↑ ↓ — выбрать, Enter — запустить, щелчок — любую. Параметры целей учитываются."))
                 Spacer()
                 Button(L("Отмена")) { dismiss() }
                     .keyboardShortcut(.cancelAction)
@@ -85,7 +98,20 @@ struct QuickRunView: View {
             .padding(10)
         }
         .frame(width: 520)
-        .onAppear { focused = true }
+        .onAppear {
+            focused = true
+            keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+                switch event.keyCode {
+                case 125: moveSelection(1); return nil      // ↓
+                case 126: moveSelection(-1); return nil     // ↑
+                default: return event
+                }
+            }
+        }
+        .onDisappear {
+            if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
+            keyMonitor = nil
+        }
     }
 
     private func row(_ item: Item, highlighted: Bool) -> some View {
@@ -112,6 +138,12 @@ struct QuickRunView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: 6).fill(highlighted ? Color.accentColor.opacity(0.18) : .clear))
         .contentShape(Rectangle())
+    }
+
+    private func moveSelection(_ delta: Int) {
+        let count = items.count
+        guard count > 0 else { return }
+        selected = min(max(selected + delta, 0), count - 1)
     }
 
     private func run(_ item: Item) {
