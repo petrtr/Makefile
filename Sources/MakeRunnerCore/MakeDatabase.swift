@@ -13,6 +13,16 @@ public enum MakeDatabase {
         /// Файл и строка, где задан рецепт (если make это сообщил).
         public var sourceFile: String?
         public var line: Int?
+
+        public init(name: String, dependencies: [String] = [], recipe: [String] = [], isPhony: Bool = false,
+                    sourceFile: String? = nil, line: Int? = nil) {
+            self.name = name
+            self.dependencies = dependencies
+            self.recipe = recipe
+            self.isPhony = isPhony
+            self.sourceFile = sourceFile
+            self.line = line
+        }
     }
 
     public struct Result {
@@ -20,6 +30,12 @@ public enum MakeDatabase {
         public var defaultGoal: String?
         /// Почему не удалось получить базу (таймаут, ошибка make).
         public var error: String?
+
+        public init(entries: [Entry] = [], defaultGoal: String? = nil, error: String? = nil) {
+            self.entries = entries
+            self.defaultGoal = defaultGoal
+            self.error = error
+        }
     }
 
     private static let sourceRegex = try! NSRegularExpression(

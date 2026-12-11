@@ -18,6 +18,9 @@ public struct MakeTarget: Identifiable, Hashable {
     public var section: String?
     /// Переменные только для этой цели: `target: VAR = value`.
     public var targetVariables: [String] = []
+    /// make не знает эту цель: её правило в ветке условия (`ifdef CI`), которая сейчас не выполняется.
+    /// Определяется только для доверенных файлов (по базе `make -p`).
+    public var unknownToMake = false
 
     public init(name: String, description: String? = nil, dependencies: [String] = [], recipe: [String] = [],
                 isPhony: Bool = false, line: Int? = nil, sourceFile: String? = nil, section: String? = nil,

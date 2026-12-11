@@ -187,3 +187,6 @@
 "make не ответил за 10 секунд" = "make didn't respond within 10 seconds";
 "make не вернул значение" = "make didn't return a value";
 "Папка %@ не найдена: её удалили или переименовали" = "Folder %@ not found: it was deleted or renamed";
+"make сейчас не знает эту цель: её правило в ветке условия, которая не выполняется" = "make doesn't know this target right now: its rule is in a conditional branch that isn't taken";
+"Неактивна" = "Inactive";
+"неактивна" = "inactive";

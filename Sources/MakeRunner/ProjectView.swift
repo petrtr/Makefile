@@ -193,6 +193,14 @@ struct TargetRow: View {
             HStack(spacing: 6) {
                 Text(target.name)
                     .font(.system(.body, design: .monospaced).weight(.medium))
+                    .foregroundStyle(target.unknownToMake ? Color.secondary : Color.primary)
+                if target.unknownToMake {
+                    Image(systemName: "nosign")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .help(L("make сейчас не знает эту цель: её правило в ветке условия, которая не выполняется"))
+                        .accessibilityLabel(L("Неактивна"))
+                }
                 if isDefault {
                     Image(systemName: "star.fill")
                         .font(.caption2)
