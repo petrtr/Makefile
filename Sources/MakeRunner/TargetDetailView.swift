@@ -147,7 +147,7 @@ struct TargetDetailView: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Button {
-                    Task { await project.dryRun(target.name) }
+                    project.requestDryRun(target.name)
                 } label: {
                     Label(state == .idle ? L("Показать команды (make -n)") : L("Обновить"),
                           systemImage: "eye")
@@ -447,7 +447,7 @@ struct RunParametersView: View {
                 get: { project.needsConfirmation(target) },
                 set: { project.setNeedsConfirmation($0, for: target) }))
                 .help(L("Для целей вроде deploy и release включено по умолчанию"))
-            Text(L("Параметры запоминаются для этой цели и действуют при каждом её запуске, в том числе двойным щелчком в списке."))
+            Text(L("Параметры запоминаются для этой цели и действуют при каждом её запуске, в том числе двойным щелчком в списке. Значения хранятся в настройках приложения открытым текстом; в историю значения переменных вроде TOKEN, PASSWORD, SECRET и KEY не пишутся."))
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }

@@ -79,7 +79,7 @@ enum EditorLauncher {
 /// Окно настроек (⌘,).
 struct SettingsView: View {
     @AppStorage(EditorLauncher.commandKey) private var editorCommand = ""
-    @State private var trustReset = false
+    @ObservedObject private var store = AppStore.shared
 
     var body: some View {
         Form {
@@ -95,16 +95,27 @@ struct SettingsView: View {
             }
 
             Section {
-                HStack {
-                    Text(L("make -p разрешён для Makefile, которым вы доверились."))
-                        .font(.callout)
-                    Spacer()
-                    Button(trustReset ? L("Сброшено") : L("Сбросить доверие")) {
-                        AppStore.shared.resetTrust()
-                        trustReset = true
+                if store.trustedPaths.isEmpty {
+                    Text(L("Доверенных файлов нет."))
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(store.trustedPaths, id: \.self) { path in
+                        HStack {
+                            Text(path)
+                                .font(.callout)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                                .help(path)
+                            Spacer()
+                            Button(L("Отозвать")) { store.untrust(path) }
+                        }
                     }
-                    .disabled(trustReset)
+                    Button(L("Отозвать у всех")) { store.resetTrust() }
                 }
+                Text(L("Для этих файлов make сам читает Makefile: список целей из подключённых файлов, «Вычислить», пробный прогон. Доверие привязано к пути: если файл изменится, например после git pull, make прочитает уже новую версию."))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             } header: {
                 Text(L("Доверенные файлы"))
             }

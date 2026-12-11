@@ -73,7 +73,7 @@
 "Ошибка, код %@" = "Error, code %@";
 "Остановлено" = "Stopped";
 "Часть целей может быть в подключённых файлах" = "Some targets may be in included files";
-"Чтобы их показать, нужно, чтобы make прочитал Makefile. При этом выполняются команды $(shell …) и правила, пересобирающие подключаемые файлы. Разрешайте это только для Makefile, которому доверяете." = "To show them, make has to read the Makefile. That runs its $(shell …) commands and the rules that rebuild included files. Only allow this for a Makefile you trust.";
+"Чтобы их показать, нужно, чтобы make прочитал Makefile. При этом выполняются команды $(shell …) и правила, пересобирающие подключаемые файлы. Разрешайте это только для Makefile, которому доверяете. Доверие запоминается для этого пути: если файл потом изменится (git pull, другая ветка), make прочитает уже новую версию. Отозвать доверие можно в настройках." = "To show them, make has to read the Makefile. That runs its $(shell …) commands and the rules that rebuild included files. Only allow this for a Makefile you trust. Trust is remembered for this path: if the file changes later (git pull, another branch), make reads the new version. You can revoke trust in Settings.";
 "Доверять и загрузить" = "Trust and Load";
 "Разделитель панели вывода" = "Output panel divider";
 "Запустить цели по очереди" = "Run the targets one after another";
@@ -129,9 +129,6 @@
 "Команда редактора" = "Editor command";
 "{file} — путь к файлу, {line} — строка цели. Например: code -g {file}:{line}, subl {file}:{line}, xed -l {line} {file}. Если поле пустое, файл открывается в приложении для текста по умолчанию." = "{file} is the file path, {line} is the target's line. For example: code -g {file}:{line}, subl {file}:{line}, xed -l {line} {file}. If the field is empty, the file opens in the default text app.";
 "Открывать Makefile в редакторе" = "Open Makefiles in an editor";
-"make -p разрешён для Makefile, которым вы доверились." = "make -p is allowed for Makefiles you have trusted.";
-"Сброшено" = "Reset";
-"Сбросить доверие" = "Reset Trust";
 "Доверенные файлы" = "Trusted files";
 "Сначала выполнит" = "Runs first";
 "Параметры запуска" = "Run Parameters";
@@ -177,7 +174,7 @@
 "Запускать без переменных и флагов" = "Run without variables and flags";
 "Спрашивать подтверждение перед запуском" = "Ask for confirmation before running";
 "Для целей вроде deploy и release включено по умолчанию" = "On by default for targets like deploy and release";
-"Параметры запоминаются для этой цели и действуют при каждом её запуске, в том числе двойным щелчком в списке." = "Parameters are remembered for this target and apply to every run, including a double-click in the list.";
+"Параметры запоминаются для этой цели и действуют при каждом её запуске, в том числе двойным щелчком в списке. Значения хранятся в настройках приложения открытым текстом; в историю значения переменных вроде TOKEN, PASSWORD, SECRET и KEY не пишутся." = "Parameters are remembered for this target and apply to every run, including a double-click in the list. Values are stored in the app's settings as plain text; values of variables like TOKEN, PASSWORD, SECRET and KEY are not saved in the history.";
 "Значение, которое make подставит сейчас" = "The value make will use now";
 "Вычислить" = "Evaluate";
 "Спросить у make итоговое значение (с подстановкой $(…) и include)" = "Ask make for the final value (with $(…) and include expanded)";
@@ -190,3 +187,10 @@
 "make сейчас не знает эту цель: её правило в ветке условия, которая не выполняется" = "make doesn't know this target right now: its rule is in a conditional branch that isn't taken";
 "Неактивна" = "Inactive";
 "неактивна" = "inactive";
+"Доверять этому Makefile?" = "Trust this Makefile?";
+"Чтобы показать команды, make прочитает «%@» целиком и выполнит вызовы $(shell …) в нём. После этого make будет читать файл и для списка целей из подключённых файлов. Отозвать доверие можно в настройках." = "To show the commands, make will read “%@” in full and run its $(shell …) calls. After that, make will also read the file to list targets from included files. You can revoke trust in Settings.";
+"Доверять и показать" = "Trust and Show";
+"Доверенных файлов нет." = "No trusted files.";
+"Отозвать" = "Revoke";
+"Отозвать у всех" = "Revoke All";
+"Для этих файлов make сам читает Makefile: список целей из подключённых файлов, «Вычислить», пробный прогон. Доверие привязано к пути: если файл изменится, например после git pull, make прочитает уже новую версию." = "For these files make reads the Makefile itself: targets from included files, Evaluate, dry run. Trust is tied to the path: if the file changes, for example after git pull, make reads the new version.";
