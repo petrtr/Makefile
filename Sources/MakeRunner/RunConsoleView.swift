@@ -65,7 +65,7 @@ struct RunConsoleView: View {
                 .help("Остановить, как Ctrl+C (⌘.)")
             } else {
                 Button {
-                    project.run(session.target, focusInput: true)
+                    project.run(session.request, focusInput: true)
                 } label: {
                     Label("Ещё раз", systemImage: "arrow.clockwise")
                 }

@@ -52,9 +52,15 @@ struct ProjectView: View {
 
     /// Группы в списке: по разделам `##@`, если они есть, иначе «с описанием / без описания».
     private var groups: [TargetGroup] {
-        let local = filtered.filter { !$0.fromInclude }
-        let included = filtered.filter { $0.fromInclude }
         var result: [TargetGroup] = []
+        // Избранное — наверху, в порядке добавления; в остальных группах его не повторяем.
+        let favorites = project.memory.favorites.compactMap { name in filtered.first { $0.name == name } }
+        if !favorites.isEmpty {
+            result.append(TargetGroup(id: "favorites", title: "Избранное", targets: favorites))
+        }
+        let rest = filtered.filter { !project.isFavorite($0.name) }
+        let local = rest.filter { !$0.fromInclude }
+        let included = rest.filter { $0.fromInclude }
 
         if local.contains(where: { $0.section != nil }) {
             var order: [String] = []
@@ -126,6 +132,9 @@ struct ProjectView: View {
                 if let run = project.latestRun(for: name), run.state.isActive {
                     Button("Остановить") { run.stop() }
                 }
+                Button(project.isFavorite(name) ? "Убрать из избранного" : "Добавить в избранное") {
+                    project.toggleFavorite(name)
+                }
                 Divider()
                 Button("Скопировать команду") {
                     let pb = NSPasteboard.general
@@ -160,6 +169,8 @@ struct ProjectView: View {
 
     private func row(_ target: MakeTarget) -> some View {
         TargetRow(target: target, isDefault: target.name == project.defaultGoal,
+                  isFavorite: project.isFavorite(target.name),
+                  parameters: project.parameters(for: target.name),
                   run: project.latestRun(for: target.name))
             .tag(target.name)
     }
@@ -168,6 +179,8 @@ struct ProjectView: View {
 struct TargetRow: View {
     let target: MakeTarget
     let isDefault: Bool
+    var isFavorite = false
+    var parameters: RunRequest?
     var run: RunSession?
 
     var body: some View {
@@ -180,6 +193,19 @@ struct TargetRow: View {
                         .font(.caption2)
                         .foregroundStyle(.yellow)
                         .help("Цель по умолчанию: выполняется при запуске make без аргументов")
+                }
+                if isFavorite {
+                    Image(systemName: "star.fill")
+                        .font(.caption2)
+                        .foregroundStyle(.yellow.opacity(0.7))
+                        .accessibilityLabel("В избранном")
+                }
+                if let parameters, parameters.hasOptions {
+                    Image(systemName: "slider.horizontal.3")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .help("Запускается с параметрами: \(parameters.displayCommand)")
+                        .accessibilityLabel("С параметрами")
                 }
                 Spacer(minLength: 0)
                 if let run { RunBadge(session: run) }
@@ -258,11 +284,83 @@ struct ProjectOverview: View {
                     }
                 }
 
+                if !project.memory.history.isEmpty {
+                    DetailSection("Последние запуски") {
+                        RunHistoryView(project: project)
+                    }
+                }
+
                 Text("Выберите цель слева, чтобы увидеть, что она делает.")
                     .foregroundStyle(.secondary)
             }
             .padding(24)
             .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+}
+
+/// Последние запуски файла с кнопкой «Повторить».
+struct RunHistoryView: View {
+    @ObservedObject var project: MakefileProject
+    @State private var showAll = false
+
+    var body: some View {
+        let history = project.memory.history
+        let shown = showAll ? history : Array(history.prefix(10))
+        VStack(alignment: .leading, spacing: 6) {
+            ForEach(shown) { entry in
+                HStack(spacing: 8) {
+                    outcomeIcon(entry.outcome)
+                    Text(entry.request.displayCommand)
+                        .font(.system(.body, design: .monospaced))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .textSelection(.enabled)
+                    Spacer(minLength: 8)
+                    Text(entry.startedAt.formatted(.relative(presentation: .named)))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Text(RunStatusView.duration(from: entry.startedAt,
+                                                to: entry.startedAt.addingTimeInterval(entry.duration)))
+                        .font(.caption)
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                        .frame(minWidth: 36, alignment: .trailing)
+                    Button {
+                        project.run(entry.request, focusInput: true)
+                    } label: {
+                        Label("Повторить", systemImage: "arrow.clockwise")
+                            .labelStyle(.iconOnly)
+                    }
+                    .buttonStyle(.borderless)
+                    .help("Запустить снова: \(entry.request.displayCommand)")
+                }
+                .accessibilityElement(children: .combine)
+            }
+            HStack {
+                if history.count > shown.count {
+                    Button("Показать все (\(history.count))") { showAll = true }
+                        .buttonStyle(.link)
+                }
+                Spacer()
+                Button("Очистить историю") { project.clearHistory() }
+                    .buttonStyle(.link)
+            }
+            .font(.caption)
+        }
+    }
+
+    @ViewBuilder
+    private func outcomeIcon(_ outcome: RunHistoryEntry.Outcome) -> some View {
+        switch outcome {
+        case .succeeded:
+            Image(systemName: "checkmark.circle.fill").foregroundStyle(.green).help("Готово")
+        case let .failed(code):
+            Image(systemName: "xmark.circle.fill").foregroundStyle(.red).help("Ошибка, код \(code)")
+        case .stopped:
+            Image(systemName: "stop.circle.fill").foregroundStyle(.orange).help("Остановлено")
+        case let .error(message):
+            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.red).help(message)
         }
     }
 }

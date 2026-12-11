@@ -1,0 +1,109 @@
+import MakeRunnerCore
+import XCTest
+
+final class RunRequestTests: XCTestCase {
+    func testPlainTarget() {
+        let r = RunRequest(target: "build")
+        XCTAssertEqual(r.makeArguments, ["build"])
+        XCTAssertEqual(r.displayCommand, "make build")
+        XCTAssertFalse(r.hasOptions)
+        XCTAssertEqual(r.primaryTarget, "build")
+    }
+
+    func testFlagsVariablesAndTargetsOrder() {
+        let r = RunRequest(
+            targets: ["clean", "build"],
+            variables: [VariableOverride(name: "PORT", value: "9000"), VariableOverride(name: "ENV", value: "stage")],
+            alwaysMake: true, keepGoing: true, jobs: 4)
+        XCTAssertEqual(r.makeArguments, ["-B", "-k", "-j4", "PORT=9000", "ENV=stage", "clean", "build"])
+        XCTAssertTrue(r.hasOptions)
+    }
+
+    func testSingleJobAddsNoFlag() {
+        XCTAssertEqual(RunRequest(targets: ["a"], jobs: 1).makeArguments, ["a"])
+        XCTAssertFalse(RunRequest(targets: ["a"], jobs: 1).hasOptions)
+    }
+
+    func testInvalidVariableNamesSkippedAndLastValueWins() {
+        let r = RunRequest(targets: ["t"], variables: [
+            VariableOverride(name: "", value: "x"),
+            VariableOverride(name: "1BAD", value: "x"),
+            VariableOverride(name: "-o", value: "x"),
+            VariableOverride(name: "A", value: "1"),
+            VariableOverride(name: "A", value: "2"),
+        ])
+        XCTAssertEqual(r.makeArguments, ["A=2", "t"])
+    }
+
+    func testValuesWithSpacesStayOneArgument() {
+        let r = RunRequest(targets: ["greet"], variables: [VariableOverride(name: "NAME", value: "Пётр Т")])
+        XCTAssertEqual(r.makeArguments, ["NAME=Пётр Т", "greet"])
+        XCTAssertEqual(r.displayCommand, "make 'NAME=Пётр Т' greet")
+    }
+
+    func testQuoting() {
+        XCTAssertEqual(ShellQuote.quote("simple-1.0/x"), "simple-1.0/x")
+        XCTAssertEqual(ShellQuote.quote(""), "''")
+        XCTAssertEqual(ShellQuote.quote("it's"), #"'it'\''s'"#)
+        XCTAssertEqual(ShellQuote.quote("$HOME"), "'$HOME'")
+    }
+
+    func testSetValue() {
+        var r = RunRequest(target: "serve")
+        r.setValue("9000", for: "PORT")
+        XCTAssertEqual(r.value(for: "PORT"), "9000")
+        r.setValue("9001", for: "PORT")
+        XCTAssertEqual(r.variables.count, 1)
+        XCTAssertEqual(r.value(for: "PORT"), "9001")
+        r.setValue(nil, for: "PORT")
+        XCTAssertNil(r.value(for: "PORT"))
+        XCTAssertFalse(r.hasOptions)
+    }
+
+    func testVariableNameValidation() {
+        XCTAssertTrue(RunRequest.isValidVariableName("CFLAGS"))
+        XCTAssertTrue(RunRequest.isValidVariableName("_x9"))
+        XCTAssertFalse(RunRequest.isValidVariableName("9x"))
+        XCTAssertFalse(RunRequest.isValidVariableName("A B"))
+        XCTAssertFalse(RunRequest.isValidVariableName("ПОРТ"))
+    }
+
+    func testMemoryFavoritesAndRequests() {
+        var m = ProjectMemory()
+        m.toggleFavorite("deploy")
+        XCTAssertTrue(m.isFavorite("deploy"))
+        m.toggleFavorite("deploy")
+        XCTAssertFalse(m.isFavorite("deploy"))
+
+        var r = m.request(for: "serve")
+        XCTAssertEqual(r, RunRequest(target: "serve"))
+        r.setValue("9000", for: "PORT")
+        m.setRequest(r, for: "serve")
+        XCTAssertEqual(m.request(for: "serve").value(for: "PORT"), "9000")
+        m.setRequest(r.withoutOptions, for: "serve")
+        XCTAssertNil(m.lastRequests["serve"])
+    }
+
+    func testHistoryIsLimitedAndNewestFirst() {
+        var m = ProjectMemory()
+        for i in 0..<(ProjectMemory.historyLimit + 5) {
+            m.record(RunHistoryEntry(request: RunRequest(target: "t\(i)"), startedAt: Date(),
+                                     duration: 1, outcome: .succeeded))
+        }
+        XCTAssertEqual(m.history.count, ProjectMemory.historyLimit)
+        XCTAssertEqual(m.history.first?.request.primaryTarget, "t\(ProjectMemory.historyLimit + 4)")
+    }
+
+    func testMemoryRoundTripsThroughJSON() throws {
+        var m = ProjectMemory()
+        m.toggleFavorite("all")
+        m.setRequest(RunRequest(targets: ["serve"], variables: [VariableOverride(name: "PORT", value: "1")], jobs: 2),
+                     for: "serve")
+        m.record(RunHistoryEntry(request: RunRequest(target: "x"), startedAt: Date(timeIntervalSince1970: 0),
+                                 duration: 2.5, outcome: .failed(2)))
+        m.record(RunHistoryEntry(request: RunRequest(target: "y"), startedAt: Date(timeIntervalSince1970: 1),
+                                 duration: 0, outcome: .error("нет make")))
+        let data = try JSONEncoder().encode(m)
+        XCTAssertEqual(try JSONDecoder().decode(ProjectMemory.self, from: data), m)
+    }
+}
