@@ -11,6 +11,13 @@ enum DryRunState: Equatable {
     case failed(String)
 }
 
+/// Значение переменной, вычисленное make.
+enum EvaluatedValue: Equatable {
+    case running
+    case value(String)
+    case failed(String)
+}
+
 /// Один открытый Makefile.
 @MainActor
 final class MakefileProject: ObservableObject, Identifiable {
@@ -24,6 +31,10 @@ final class MakefileProject: ObservableObject, Identifiable {
     @Published private(set) var isLoading = false
     @Published private(set) var loadError: String?
     @Published private(set) var dryRuns: [String: DryRunState] = [:]
+    /// Значения переменных, вычисленные make (только для доверенных файлов).
+    @Published private(set) var evaluated: [String: EvaluatedValue] = [:]
+    /// Показать окно быстрого запуска (⌘K).
+    @Published var showQuickRun = false
     /// true, если список целей дополнен через `make -p`.
     @Published private(set) var usedMakeDatabase = false
     /// Файл подключает другие файлы, но make для их чтения ещё не разрешён.
@@ -240,6 +251,7 @@ final class MakefileProject: ObservableObject, Identifiable {
         databaseError = dbError
         databaseNeedsTrust = !isTrusted && !parsed.includes.isEmpty
         dryRuns = [:]
+        evaluated = [:]
     }
 
     /// Дополняет разбор текста тем, что знает make.
@@ -277,6 +289,19 @@ final class MakefileProject: ObservableObject, Identifiable {
             }
             index[entry.name] = parsed.targets.count
             parsed.targets.append(target)
+        }
+    }
+
+    /// Просит make вычислить значение переменной. make читает Makefile целиком, поэтому только после доверия.
+    func evaluate(_ name: String) async {
+        guard isTrusted else { return }
+        let myGeneration = generation
+        evaluated[name] = .running
+        let result = await MakeVariableEvaluator.evaluate(name, makefile: url)
+        guard generation == myGeneration else { return }
+        switch result {
+        case let .success(value): evaluated[name] = .value(value)
+        case let .failure(error): evaluated[name] = .failed(error.localizedDescription)
         }
     }
 

@@ -316,6 +316,11 @@ struct OutputTextView: NSViewRepresentable {
         tv.textContainerInset = NSSize(width: 6, height: 6)
         tv.font = AnsiParser.font
         tv.setAccessibilityLabel("Вывод команды")
+        // Ссылки `файл:строка` — подчёркнуты, цвет текста свой.
+        tv.linkTextAttributes = [
+            .underlineStyle: NSUnderlineStyle.single.rawValue,
+            .cursor: NSCursor.pointingHand,
+        ]
 
         scroll.documentView = tv
         controller?.textView = tv
@@ -463,6 +468,18 @@ final class TerminalTextView: NSTextView {
     override var inputContext: NSTextInputContext? {
         // Вывод не редактируемый, и у обычного NSTextView метода ввода тогда нет.
         sendInput != nil ? terminalInputContext : super.inputContext
+    }
+
+    // MARK: Ссылки
+
+    /// Щелчок по `файл:строка` открывает файл в редакторе на этой строке.
+    override func clicked(onLink link: Any, at charIndex: Int) {
+        let url = (link as? URL) ?? (link as? String).flatMap(URL.init(string:))
+        if let url, let target = RunOutput.parseLink(url) {
+            EditorLauncher.open(URL(fileURLWithPath: target.path), line: target.line)
+        } else {
+            super.clicked(onLink: link, at: charIndex)
+        }
     }
 
     // MARK: Поиск

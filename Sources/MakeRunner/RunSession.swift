@@ -29,6 +29,50 @@ final class RunOutput: ObservableObject {
 
     var plainText: String { transcript.string }
 
+    /// Папка Makefile: от неё считаются относительные пути в сообщениях об ошибках.
+    let baseDirectory: URL
+    /// Проверенные пути: существует ли файл (вывод часто повторяет одни и те же файлы).
+    private var existingFiles: [String: Bool] = [:]
+
+    init(baseDirectory: URL) {
+        self.baseDirectory = baseDirectory
+    }
+
+    /// Ссылка на открытие файла в редакторе: `makerunner-open:?path=…&line=…`.
+    static func link(path: String, line: Int) -> URL? {
+        var c = URLComponents()
+        c.scheme = "makerunner-open"
+        c.queryItems = [URLQueryItem(name: "path", value: path), URLQueryItem(name: "line", value: String(line))]
+        return c.url
+    }
+
+    static func parseLink(_ url: URL) -> (path: String, line: Int)? {
+        guard url.scheme == "makerunner-open",
+              let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems,
+              let path = items.first(where: { $0.name == "path" })?.value,
+              let line = items.first(where: { $0.name == "line" })?.value.flatMap(Int.init) else { return nil }
+        return (path, line)
+    }
+
+    /// Превращает `файл:строка` в выводе в ссылки, если такой файл есть.
+    private func linkFileReferences(_ text: NSAttributedString) -> NSAttributedString {
+        let refs = FileReferenceFinder.references(in: text.string)
+        guard !refs.isEmpty else { return text }
+        let result = NSMutableAttributedString(attributedString: text)
+        for ref in refs {
+            let url = FileReferenceFinder.resolve(ref.path, relativeTo: baseDirectory)
+            if existingFiles[url.path] == nil {
+                var isDir: ObjCBool = false
+                existingFiles[url.path] = FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir)
+                    && !isDir.boolValue
+            }
+            if existingFiles[url.path] == true, let link = Self.link(path: url.path, line: ref.line) {
+                result.addAttribute(.link, value: link, range: ref.range)
+            }
+        }
+        return result
+    }
+
     /// Изменения начиная с абсолютного номера; nil — они уже выброшены, нужно взять `transcript`.
     func ops(since index: Int) -> ArraySlice<Op>? {
         guard index >= opsBase, index <= opsEnd else { return nil }
@@ -50,8 +94,9 @@ final class RunOutput: ObservableObject {
         for segment in segments {
             switch segment {
             case let .text(text):
-                transcript.append(text)
-                ops.append(.append(text))
+                let linked = linkFileReferences(text)
+                transcript.append(linked)
+                ops.append(.append(linked))
             case let .backspace(n):
                 transcript.deleteLastCharacters(n)
                 ops.append(.deleteBack(n))
@@ -120,7 +165,7 @@ final class RunSession: ObservableObject, Identifiable, @unchecked Sendable {
     /// Команда выключила эхо — ждёт пароль или другой скрытый ввод.
     @Published private(set) var looksLikePasswordPrompt = false
 
-    let output = RunOutput()
+    let output: RunOutput
     var plainText: String { output.plainText }
 
     private var pty: PTYProcess?
@@ -150,6 +195,7 @@ final class RunSession: ObservableObject, Identifiable, @unchecked Sendable {
     init(request: RunRequest, makefile: URL) {
         self.request = request
         self.makefile = makefile
+        self.output = RunOutput(baseDirectory: makefile.deletingLastPathComponent())
     }
 
     // MARK: - Управление
