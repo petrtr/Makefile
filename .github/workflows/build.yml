@@ -30,21 +30,14 @@ jobs:
           make app
           codesign --verify --deep --strict build/MakeRunner.app
 
-  # Готовые приложения под обе архитектуры — только для main и ручного запуска.
+  # Универсальное приложение (Apple Silicon + Intel) — только для main и ручного запуска.
+  # Собирается на Intel-раннере: обе архитектуры компилируются на одной машине.
   package:
-    name: Package (${{ matrix.arch }})
+    name: Package (universal)
     if: github.event_name != 'pull_request'
     needs: test
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - arch: arm64
-            runner: macos-26
-          - arch: x86_64
-            runner: macos-26-intel
+    runs-on: macos-26-intel
+    timeout-minutes: 30
 
     steps:
       - uses: actions/checkout@v7
@@ -53,15 +46,14 @@ jobs:
 
       - name: Build and verify app
         run: |
-          make app
+          make zip ARCHS="arm64 x86_64" BUILD_NUMBER="$GITHUB_RUN_NUMBER"
+          lipo -archs build/MakeRunner.app/Contents/MacOS/MakeRunner
           codesign --verify --deep --strict build/MakeRunner.app
-
-      - name: Package app
-        run: ditto -c -k --keepParent build/MakeRunner.app build/MakeRunner-macos-${{ matrix.arch }}.zip
+          mv build/MakeRunner.zip build/MakeRunner-macos-universal.zip
 
       - name: Upload app
         uses: actions/upload-artifact@v7
         with:
-          path: build/MakeRunner-macos-${{ matrix.arch }}.zip
+          path: build/MakeRunner-macos-universal.zip
           if-no-files-found: error
           archive: false

@@ -1,0 +1,17 @@
+# Шаблон Homebrew cask. Workflow выпуска подставляет версию и SHA-256 и прикладывает готовый makerunner.rb
+# к релизу. Чтобы ставить через brew, положите его в свой tap (репозиторий petrtr/homebrew-tap, папка Casks).
+cask "makerunner" do
+  version "@VERSION@"
+  sha256 "@SHA256@"
+
+  url "https://github.com/petrtr/Makefile/releases/download/v#{version}/MakeRunner-#{version}.zip"
+  name "MakeRunner"
+  desc "Run Makefile targets with live output"
+  homepage "https://github.com/petrtr/Makefile"
+
+  depends_on macos: ">= :ventura"
+
+  app "MakeRunner.app"
+
+  zap trash: "~/Library/Preferences/io.github.petrtr.MakeRunner.plist"
+end
