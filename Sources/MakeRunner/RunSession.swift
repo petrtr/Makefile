@@ -175,7 +175,9 @@ final class RunSession: ObservableObject, Identifiable, @unchecked Sendable {
     private var exitStatus: Int32?
     private var groupTimer: Timer?
     private var stopRequested = false
-    private var interruptSent = false
+    /// Когда в терминал последний раз ушёл Ctrl+C (кнопкой или с клавиатуры).
+    private var lastInterruptAt: Date?
+    private var exitedAt: Date?
 
     // Данные, которые фоновое чтение передаёт главному потоку (под замком).
     private let lock = NSLock()
@@ -290,7 +292,7 @@ final class RunSession: ObservableObject, Identifiable, @unchecked Sendable {
     /// Сырые байты с клавиатуры.
     func send(_ data: Data) {
         guard state == .running else { return }
-        if data.contains(0x03) { interruptSent = true }
+        if data.contains(0x03) { lastInterruptAt = Date() }
         writeRaw(data)
         // После ответа программа обычно включает эхо обратно, даже ничего не напечатав.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in self?.updatePasswordHint() }
@@ -375,6 +377,7 @@ final class RunSession: ObservableObject, Identifiable, @unchecked Sendable {
 
     private func processExited(_ code: Int32) {
         exitStatus = code
+        exitedAt = Date()
         // Если терминал держит фоновый процесс, не ждём конца вывода дольше секунды.
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
             guard let self, self.state.isActive else { return }
@@ -413,8 +416,10 @@ final class RunSession: ObservableObject, Identifiable, @unchecked Sendable {
 
     private func completeIfDone() {
         guard state.isActive, outputClosed, let code = exitStatus else { return }
-        // Ctrl+C или «Стоп»: make завершается с ошибкой (обычно 2 или 130) — это остановка, а не сбой.
-        finish(code != 0 && (stopRequested || interruptSent) ? .stopped : .finished(code))
+        // «Стоп» или недавний Ctrl+C: make завершается с ошибкой (обычно 2 или 130) — это остановка, а не сбой.
+        let stopped = RunStopDecision.isStopped(exitCode: code, stopRequested: stopRequested,
+                                                lastInterrupt: lastInterruptAt, exitedAt: exitedAt ?? Date())
+        finish(stopped ? .stopped : .finished(code))
     }
 
     private func finish(_ final: State) {

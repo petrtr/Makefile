@@ -27,12 +27,32 @@ final class RunRequestTests: XCTestCase {
     func testInvalidVariableNamesSkippedAndLastValueWins() {
         let r = RunRequest(targets: ["t"], variables: [
             VariableOverride(name: "", value: "x"),
-            VariableOverride(name: "1BAD", value: "x"),
+            VariableOverride(name: "A B", value: "x"),
             VariableOverride(name: "-o", value: "x"),
+            VariableOverride(name: "A+", value: "x"),
             VariableOverride(name: "A", value: "1"),
             VariableOverride(name: "A", value: "2"),
         ])
         XCTAssertEqual(r.makeArguments, ["A=2", "t"])
+    }
+
+    /// make принимает в командной строке `image-tag=v2 app.name=x` — такие переменные не теряются.
+    func testVariablesWithDashAndDotArePassed() {
+        let r = RunRequest(targets: ["push"], variables: [
+            VariableOverride(name: "image-tag", value: "v2"),
+            VariableOverride(name: "app.name", value: "x"),
+        ])
+        XCTAssertEqual(r.makeArguments, ["image-tag=v2", "app.name=x", "push"])
+        XCTAssertEqual(r.displayCommand, "make image-tag=v2 app.name=x push")
+        XCTAssertTrue(r.hasOptions)
+    }
+
+    func testDryRunUsesSameParameters() {
+        let r = RunRequest(targets: ["serve"], variables: [VariableOverride(name: "PORT", value: "9000")],
+                           alwaysMake: true, jobs: 2)
+        XCTAssertEqual(r.dryRunArguments, ["-n", "-B", "-j2", "PORT=9000", "serve"])
+        XCTAssertEqual(r.dryRunDisplayCommand, "make -n -B -j2 PORT=9000 serve")
+        XCTAssertEqual(RunRequest(target: "build").dryRunArguments, ["-n", "build"])
     }
 
     func testValuesWithSpacesStayOneArgument() {
@@ -61,11 +81,13 @@ final class RunRequestTests: XCTestCase {
     }
 
     func testVariableNameValidation() {
-        XCTAssertTrue(RunRequest.isValidVariableName("CFLAGS"))
-        XCTAssertTrue(RunRequest.isValidVariableName("_x9"))
-        XCTAssertFalse(RunRequest.isValidVariableName("9x"))
-        XCTAssertFalse(RunRequest.isValidVariableName("A B"))
-        XCTAssertFalse(RunRequest.isValidVariableName("ПОРТ"))
+        for good in ["CFLAGS", "_x9", "9x", "image-tag", "app.name", "ПОРТ", "a/b", "x%"] {
+            XCTAssertTrue(RunRequest.isValidVariableName(good), good)
+        }
+        for bad in ["", "-o", "--jobs", "A B", "A\tB", "A=B", "a:b", "a#b", "$(X)", "a$b", "f(x)", "{x}", "a\\b",
+                    "A+", "A?", "A!", "A\n"] {
+            XCTAssertFalse(RunRequest.isValidVariableName(bad), bad)
+        }
     }
 
     func testMemoryFavoritesAndRequests() {

@@ -33,6 +33,11 @@ public enum MakefileParser {
         // true после строки правила: следующие строки с табом — его рецепт, даже если
         // сама цель скрыта (`%.o: %.c`, `$(BIN): ...`). Иначе рецепт читался бы как строки файла.
         var inRule = false
+        // Строки условий (ifeq … endif) после правила. Попадают в рецепт как контекст, только если за ними
+        // идёт строка рецепта; иначе это условие верхнего уровня и к правилу оно не относится.
+        var pendingConditionals: [String] = []
+        // Сколько условий, уже показанных в рецепте, ещё не закрыто: их else и endif идут в рецепт сразу.
+        var recipeConditionalDepth = 0
 
         for logical in joinContinuations(text) {
             let lineNumber = logical.line
@@ -42,7 +47,11 @@ public enum MakefileParser {
             if logical.isRecipe {
                 if inRule && !inDefine {
                     let cmd = String(line.dropFirst())
-                    for name in currentTargets { targets[name]?.recipe.append(cmd) }
+                    for name in currentTargets { targets[name]?.recipe += pendingConditionals + [cmd] }
+                    for word in pendingConditionals.map(firstWord) {
+                        recipeConditionalDepth = max(0, recipeConditionalDepth + conditionalDepthChange(word))
+                    }
+                    pendingConditionals = []
                     pendingComments = []
                     continue
                 }
@@ -81,14 +90,25 @@ public enum MakefileParser {
                 continue
             }
 
-            let firstWord = trimmed.split(whereSeparator: { $0 == " " || $0 == "\t" }).first.map(String.init) ?? ""
+            let firstWord = Self.firstWord(trimmed)
 
             if conditionalWords.contains(firstWord) {
                 // Условия внутри правила показываем в рецепте как контекст.
-                for name in currentTargets { targets[name]?.recipe.append(trimmed) }
+                if !currentTargets.isEmpty {
+                    if recipeConditionalDepth > 0 && pendingConditionals.isEmpty {
+                        for name in currentTargets { targets[name]?.recipe.append(trimmed) }
+                        recipeConditionalDepth = max(0, recipeConditionalDepth + conditionalDepthChange(firstWord))
+                    } else {
+                        pendingConditionals.append(trimmed)
+                    }
+                }
                 pendingComments = []
                 continue
             }
+
+            // Любая другая строка завершает рецепт: отложенные условия к нему не относятся.
+            pendingConditionals = []
+            recipeConditionalDepth = 0
 
             if includeWords.contains(firstWord) {
                 let rest = String(trimmed.dropFirst(firstWord.count))
@@ -260,6 +280,19 @@ public enum MakefileParser {
         return out
     }
 
+    private static func firstWord(_ s: String) -> String {
+        s.split(whereSeparator: { $0 == " " || $0 == "\t" }).first.map(String.init) ?? ""
+    }
+
+    /// +1 для ifeq/ifneq/ifdef/ifndef, −1 для endif, 0 для else.
+    private static func conditionalDepthChange(_ word: String) -> Int {
+        switch word {
+        case "endif": return -1
+        case "else": return 0
+        default: return 1
+        }
+    }
+
     private static func isDefine(_ trimmed: String) -> Bool {
         var words = trimmed.split(whereSeparator: { $0 == " " || $0 == "\t" })[...]
         while let w = words.first, w == "export" || w == "override" || w == "private" { words = words.dropFirst() }
@@ -381,7 +414,7 @@ public enum MakefileParser {
         }
     }
 
-    private static let referenceRegex = try! NSRegularExpression(pattern: #"\$[({]([A-Za-z_][A-Za-z0-9_]*)[)}]"#)
+    private static let referenceRegex = try! NSRegularExpression(pattern: #"\$[({]([A-Za-z_][A-Za-z0-9_.\-]*)[)}]"#)
 
     /// Имена переменных, упомянутых в тексте как `$(NAME)` или `${NAME}`.
     public static func referencedVariables(in lines: [String]) -> [String] {
