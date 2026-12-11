@@ -68,10 +68,12 @@ final class PTYProcessTests: XCTestCase {
     }
 
     func testWriteAfterCloseIsIgnored() throws {
-        let run = try Run("sleep 5")
+        // Если терминал закрыт раньше, чем sleep сделал его управляющим, SIGHUP до sleep не дойдёт:
+        // поэтому sleep короткий, а ожидание с запасом.
+        let run = try Run("sleep 1")
         run.pty.closeTerminal()
         run.pty.write(Data("ignored\n".utf8))
-        wait(for: [run.exited], timeout: 5)
+        wait(for: [run.exited], timeout: 10)
     }
 
     func testWorkingDirectory() throws {
