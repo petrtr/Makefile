@@ -1,0 +1,93 @@
+# MakeRunner
+
+[Русский](README.md)
+
+A native macOS app that opens a Makefile, lists its targets with descriptions, and runs them with live
+output, answers to prompts, and parameters.
+
+## Features
+
+Browse:
+- open a Makefile with ⌘O, by dragging a file or folder onto the window, or with "Open With" in Finder;
+- targets with descriptions from `target: ## description` or the comment above the target, grouped by `##@ Section`;
+- target details: prerequisites, variables used, recipe, and a dry run with `make -n`;
+- "Open File" opens the Makefile (or included file) at the target's line in your editor
+  (set the command in Settings, for example `code -g {file}:{line}`);
+- the file reloads by itself when you save it in an editor.
+
+Included files and trust:
+- targets from `include`d files are known only to make itself (`make -prq :`). Reading a Makefile makes
+  make run `$(shell ...)` and possibly rebuild included files, that is, run their recipes;
+- so this has to be allowed per Makefile with "Trust and Load". Without it, only targets from the file's own
+  text are shown. Trust can be reset in Settings;
+- `make -n` and of course running a target always read the whole Makefile: use them only on files you trust.
+
+Run:
+- "Run" on the target card, ⌘↩, double-click or right-click in the list (Enter in the list asks first);
+  the Run menu has Run (⌘↩), Run Again (⇧⌘R) and Stop (⌘.);
+- targets like `deploy` and `release` ask for confirmation before running; this can be turned on or off
+  for any target in its run parameters;
+- live colored output in the bottom panel with status, duration and exit code;
+- make runs in its own pseudo-terminal, so commands can ask questions: type the answer in the field under
+  the output (it hides input when a password is requested), or click the output and type there as in Terminal.
+  Stop works like Ctrl+C and then force-quits the command if it does not stop;
+- if make has exited but background processes it started are still running, the panel offers to stop them;
+- find in output (⌘F), copy, save to a file, or clear the output; past runs are in the panel's menu;
+- a notification when a long run (10 s or more) finishes while you are in another app, and the number of
+  running commands on the Dock icon;
+- open Makefiles and the output panel height are restored on the next launch.
+
+Parameters, history and favorites:
+- variable values (`make PORT=9000 serve`), custom variables, `-B`, `-k` and `-j N` per target, with a preview
+  of the final command. Parameters are remembered per target and apply to every run;
+- the last 50 runs of each Makefile in its overview, with result, time, duration and "Repeat";
+- favorite targets at the top of the list.
+
+Faster:
+- Quick Run with ⌘K: type part of a target name ("dpl" finds `deploy`) and press Enter;
+  several names separated by spaces (`clean build`) run together;
+- `file:line` in the output (compiler, make and test errors) is a link that opens the file at that line;
+- for a trusted Makefile, "Evaluate" in the run parameters shows a variable's final value as make sees it.
+
+The interface is in English or Russian, following the system language.
+
+## Install
+
+Download `MakeRunner-<version>.zip` from [Releases](https://github.com/petrtr/Makefile/releases), unzip it
+and move `MakeRunner.app` to Applications. The app is universal (Apple Silicon and Intel) and needs macOS 13
+or later. Until builds are signed with a Developer ID, macOS asks for confirmation on first launch: open
+**System Settings → Privacy & Security** and click **Open Anyway**. You can also build it yourself with `make install`.
+
+## Build
+
+Requires Xcode or the Command Line Tools (Swift 5.9+) and macOS 13+.
+
+```sh
+make app       # build build/MakeRunner.app (with icon and ad-hoc signature)
+make run       # build and open with Examples/Makefile
+make install   # install to ~/Applications
+make test      # run the tests (same as swift test)
+make zip ARCHS="arm64 x86_64" VERSION=1.0.0                        # universal app in build/MakeRunner.zip
+make notarize SIGN_ID="Developer ID Application: Name (TEAMID)"    # needs NOTARY_APPLE_ID, NOTARY_TEAM_ID, NOTARY_PASSWORD
+```
+
+The code has two modules: `MakeRunnerCore` (Makefile and `make -p` parsing, terminal output parsing,
+processes; covered by `swift test`) and `MakeRunner` (the app).
+
+Interface strings are written in Russian through `L("…")`; the Russian text is the key and the English
+translation lives in `Resources/en.lproj/Localizable.strings`. `LocalizationTests` fails if a Russian string
+in the code is not translated.
+
+## Releases
+
+Pushing a `vX.Y.Z` tag runs the **Release** workflow: tests, a universal build with the version from the tag,
+and a draft GitHub release with the zip, its SHA-256 and a ready Homebrew cask (`makerunner.rb`).
+Signing and notarization turn on automatically once the repository has a Developer ID certificate and Apple
+credentials in its secrets (listed at the top of `.github/workflows/release.yml`).
+
+## Known limitations
+
+- Output is shown as a log, not a full-screen terminal: programs like `top`, `vim` or arrow-key menus work
+  only partly.
+- If the app crashes, make's processes get SIGHUP, as when a Terminal window is closed. Processes that ignore
+  it (started with `nohup`) keep running.

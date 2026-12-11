@@ -19,7 +19,7 @@ SWIFT_FLAGS := -c $(CONFIG) $(foreach a,$(ARCHS),--arch $(a))
 CODESIGN_FLAGS := $(if $(filter -,$(SIGN_ID)),,--options runtime --timestamp)
 
 .DEFAULT_GOAL := help
-.PHONY: help build app zip notarize run install clean
+.PHONY: help build test app zip notarize run install clean
 
 ##@ Разработка
 
@@ -28,6 +28,9 @@ help: ## Показать список целей
 
 build: ## Скомпилировать исполняемый файл (swift build)
 	swift build $(SWIFT_FLAGS)
+
+test: ## Запустить тесты (swift test)
+	swift test
 
 # Иконка .icns из PNG 1024×1024 (sips и iconutil есть в любой macOS)
 $(ICNS): Resources/AppIcon.png

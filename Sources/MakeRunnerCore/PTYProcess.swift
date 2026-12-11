@@ -54,6 +54,8 @@ public final class PTYProcess: @unchecked Sendable {
         // Запись в терминал, который уже закрыт, не должна убивать приложение.
         _ = fcntl(master, F_SETNOSIGPIPE, 1)
         _ = fcntl(master, F_SETFD, FD_CLOEXEC)
+        // Неблокирующий: запись идёт под замком и не должна ждать, пока программа прочитает ввод.
+        _ = fcntl(master, F_SETFL, fcntl(master, F_GETFL) | O_NONBLOCK)
     }
 
     deinit {
@@ -106,22 +108,29 @@ public final class PTYProcess: @unchecked Sendable {
 
     /// Пишет байты в терминал (как набранные на клавиатуре). Может ждать, если программа
     /// не читает ввод, поэтому вызывайте не на главном потоке.
+    ///
+    /// Каждая порция пишется под замком с проверкой, что терминал не закрыт: иначе номер
+    /// закрытого дескриптора мог бы достаться другому файлу, и ввод ушёл бы туда.
     public func write(_ data: Data) {
-        lock.lock()
-        let closed = masterClosed
-        lock.unlock()
-        guard !closed else { return }
         data.withUnsafeBytes { raw in
             guard var p = raw.baseAddress else { return }
             var left = raw.count
             while left > 0 {
+                lock.lock()
+                if masterClosed { lock.unlock(); return }
                 let n = Darwin.write(master, p, left)
-                if n < 0 {
-                    if errno == EINTR { continue }
+                let error = errno
+                lock.unlock()
+                if n > 0 {
+                    left -= n
+                    p = p.advanced(by: n)
+                } else if n < 0 && error == EAGAIN {
+                    // Буфер терминала полон: ждём, пока программа прочитает, без замка.
+                    var pfd = pollfd(fd: master, events: Int16(POLLOUT), revents: 0)
+                    _ = poll(&pfd, 1, 100)
+                } else if !(n < 0 && error == EINTR) {
                     return
                 }
-                left -= n
-                p = p.advanced(by: n)
             }
         }
     }
