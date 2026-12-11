@@ -91,3 +91,7 @@ credentials in its secrets (listed at the top of `.github/workflows/release.yml`
   only partly.
 - If the app crashes, make's processes get SIGHUP, as when a Terminal window is closed. Processes that ignore
   it (started with `nohup`) keep running.
+
+## License
+
+[MIT](LICENSE).
