@@ -35,6 +35,15 @@ final class RunOutput: ObservableObject {
         return ops[(index - opsBase)...]
     }
 
+    /// Стирает показанный вывод (сам запуск продолжается). Только на главном потоке.
+    func clear() {
+        transcript.setAttributedString(NSAttributedString())
+        // Окно отстанет от журнала изменений и возьмёт пустой текст целиком.
+        opsBase = opsEnd + 1
+        ops = []
+        version += 1
+    }
+
     /// Применяет разобранный вывод. Только на главном потоке.
     func apply(_ segments: [AnsiParser.Segment]) {
         guard !segments.isEmpty else { return }

@@ -1,6 +1,7 @@
 import AppKit
 import MakeRunnerCore
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// Панель вывода внизу окна: выбор запуска, статус, вывод, поле ввода.
 struct RunConsoleView: View {
@@ -61,7 +62,6 @@ struct RunConsoleView: View {
                 } label: {
                     Label("Стоп", systemImage: "stop.fill")
                 }
-                .keyboardShortcut(".", modifiers: .command)
                 .help("Остановить, как Ctrl+C (⌘.)")
             } else {
                 Button {
@@ -69,8 +69,16 @@ struct RunConsoleView: View {
                 } label: {
                     Label("Ещё раз", systemImage: "arrow.clockwise")
                 }
-                .help("Запустить \(session.commandLine) снова")
+                .help("Запустить \(session.commandLine) снова (⇧⌘R)")
             }
+
+            Button {
+                output.scrollToEnd()
+            } label: {
+                Label("В конец вывода", systemImage: "arrow.down.to.line")
+                    .labelStyle(.iconOnly)
+            }
+            .help("Прокрутить к концу вывода")
 
             Button {
                 output.toggleFind()
@@ -80,26 +88,46 @@ struct RunConsoleView: View {
             }
             .help("Поиск по выводу (⌘F). Повторный щелчок скрывает поиск")
 
-            Button {
-                let pb = NSPasteboard.general
-                pb.clearContents()
-                pb.setString(session.plainText, forType: .string)
+            Menu {
+                Button("Скопировать вывод") {
+                    let pb = NSPasteboard.general
+                    pb.clearContents()
+                    pb.setString(session.plainText, forType: .string)
+                }
+                Button("Сохранить вывод…") { saveOutput() }
+                Button("Очистить вывод") { session.output.clear() }
+                Divider()
+                Button("Убрать завершённые запуски") { project.clearFinishedRuns() }
             } label: {
-                Label("Скопировать вывод", systemImage: "doc.on.doc")
+                Label("Ещё", systemImage: "ellipsis.circle")
                     .labelStyle(.iconOnly)
             }
-            .help("Скопировать вывод")
-
-            Button {
-                project.clearFinishedRuns()
-            } label: {
-                Label("Убрать завершённые запуски", systemImage: "trash")
-                    .labelStyle(.iconOnly)
-            }
-            .help("Убрать завершённые запуски")
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .help("Скопировать, сохранить или очистить вывод")
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
+    }
+
+    /// Сохраняет вывод запуска в текстовый файл.
+    private func saveOutput() {
+        let panel = NSSavePanel()
+        panel.title = "Сохранить вывод"
+        panel.allowedContentTypes = [.plainText]
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyy-MM-dd HH-mm-ss"
+        let stamp = formatter.string(from: session.startedAt)
+        panel.nameFieldStringValue = "\(session.target.isEmpty ? "make" : session.target) \(stamp).log"
+        panel.directoryURL = project.folder
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        let header = "$ \(session.commandLine)\n# \(project.url.path)\n\n"
+        do {
+            try (header + session.plainText).write(to: url, atomically: true, encoding: .utf8)
+        } catch {
+            NSAlert(error: error).runModal()
+        }
     }
 
     private var inputBar: some View {
@@ -356,6 +384,10 @@ struct OutputTextView: NSViewRepresentable {
 /// Связь SwiftUI-кнопок с окном вывода (NSTextView).
 final class OutputController {
     weak var textView: NSTextView?
+
+    func scrollToEnd() {
+        textView?.scrollToEndOfDocument(nil)
+    }
 
     /// Открывает строку поиска над выводом, а если она уже открыта — скрывает.
     /// Фокус в сам вывод не переводим: иначе набранное ушло бы в команду.

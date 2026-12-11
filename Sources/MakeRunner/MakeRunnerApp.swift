@@ -25,6 +25,21 @@ struct MakeRunnerApp: App {
                 .keyboardShortcut("r")
                 .disabled(store.selectedProject == nil)
             }
+            CommandMenu("Запуск") {
+                Button("Запустить выбранную цель") { RunCommands.runSelected() }
+                    .keyboardShortcut(.return, modifiers: .command)
+                    .disabled(store.selectedProject == nil)
+                Button("Запустить снова") { RunCommands.runAgain() }
+                    .keyboardShortcut("r", modifiers: [.command, .shift])
+                    .disabled(store.selectedProject == nil)
+                Button("Остановить") { RunCommands.stop() }
+                    .keyboardShortcut(".", modifiers: .command)
+                    .disabled(store.selectedProject == nil)
+                Divider()
+                Button("Обзор Makefile") { store.selectedProject?.selection = MakefileProject.overviewTag }
+                    .keyboardShortcut("0", modifiers: .command)
+                    .disabled(store.selectedProject == nil)
+            }
         }
 
         Settings {
@@ -92,5 +107,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
            let action = item.action {
             NSApp.sendAction(action, to: item.target, from: item)
         }
+    }
+}
+
+/// Действия меню «Запуск». Смотрят на выбранный файл и цель в момент вызова.
+@MainActor
+enum RunCommands {
+    private static var project: MakefileProject? { AppStore.shared.selectedProject }
+
+    /// Запускает цель, выбранную в списке (или показанную в карточке).
+    static func runSelected() {
+        guard let project, let name = project.selection, name != MakefileProject.overviewTag,
+              project.target(named: name) != nil else { return NSSound.beep() }
+        project.run(name, focusInput: true)
+    }
+
+    /// Повторяет запуск, показанный в панели вывода, с теми же параметрами.
+    static func runAgain() {
+        guard let project, let run = project.activeRun ?? project.runs.first else { return NSSound.beep() }
+        project.run(run.request, focusInput: true)
+    }
+
+    /// Останавливает запуск в панели вывода (или оставшиеся после него фоновые процессы).
+    static func stop() {
+        guard let run = project?.activeRun, run.state.isActive || run.processAlive else { return NSSound.beep() }
+        run.stop()
     }
 }

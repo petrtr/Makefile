@@ -147,8 +147,40 @@ public struct ProjectMemory: Codable, Equatable {
     public var lastRequests: [String: RunRequest] = [:]
     /// Новые запуски первыми.
     public var history: [RunHistoryEntry] = []
+    /// Спрашивать ли перед запуском цели — только то, что пользователь поменял сам.
+    /// Для остальных целей действует `defaultConfirmation(for:)`.
+    public var confirmation: [String: Bool] = [:]
 
     public init() {}
+
+    private enum CodingKeys: String, CodingKey {
+        case favorites, lastRequests, history, confirmation
+    }
+
+    /// Каждое поле необязательно: данные от старых версий приложения читаются без потерь.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        favorites = try c.decodeIfPresent([String].self, forKey: .favorites) ?? []
+        lastRequests = try c.decodeIfPresent([String: RunRequest].self, forKey: .lastRequests) ?? [:]
+        history = try c.decodeIfPresent([RunHistoryEntry].self, forKey: .history) ?? []
+        confirmation = try c.decodeIfPresent([String: Bool].self, forKey: .confirmation) ?? [:]
+    }
+
+    /// Цели, которые что-то выкладывают или удаляют: по умолчанию перед ними спрашиваем.
+    public static func defaultConfirmation(for target: String) -> Bool {
+        let name = target.lowercased()
+        let risky = ["deploy", "release", "publish", "prod", "destroy", "drop", "purge", "uninstall", "rollback"]
+        return risky.contains { name.contains($0) }
+    }
+
+    /// Спрашивать ли перед запуском цели.
+    public func needsConfirmation(_ target: String) -> Bool {
+        confirmation[target] ?? Self.defaultConfirmation(for: target)
+    }
+
+    public mutating func setNeedsConfirmation(_ value: Bool, for target: String) {
+        confirmation[target] = value == Self.defaultConfirmation(for: target) ? nil : value
+    }
 
     public func isFavorite(_ target: String) -> Bool { favorites.contains(target) }
 

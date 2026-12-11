@@ -106,4 +106,25 @@ final class RunRequestTests: XCTestCase {
         let data = try JSONEncoder().encode(m)
         XCTAssertEqual(try JSONDecoder().decode(ProjectMemory.self, from: data), m)
     }
+
+    func testConfirmationDefaultsAndOverrides() {
+        var m = ProjectMemory()
+        XCTAssertTrue(m.needsConfirmation("deploy"))
+        XCTAssertTrue(m.needsConfirmation("release-prod"))
+        XCTAssertFalse(m.needsConfirmation("build"))
+        m.setNeedsConfirmation(false, for: "deploy")
+        XCTAssertFalse(m.needsConfirmation("deploy"))
+        m.setNeedsConfirmation(true, for: "clean")
+        XCTAssertTrue(m.needsConfirmation("clean"))
+        m.setNeedsConfirmation(true, for: "deploy")
+        XCTAssertNil(m.confirmation["deploy"])
+    }
+
+    func testOldMemoryWithoutNewFieldsDecodes() throws {
+        let json = #"{"favorites":["all"],"lastRequests":{},"history":[]}"#
+        let m = try JSONDecoder().decode(ProjectMemory.self, from: Data(json.utf8))
+        XCTAssertEqual(m.favorites, ["all"])
+        XCTAssertTrue(m.confirmation.isEmpty)
+        XCTAssertEqual(try JSONDecoder().decode(ProjectMemory.self, from: Data("{}".utf8)), ProjectMemory())
+    }
 }
