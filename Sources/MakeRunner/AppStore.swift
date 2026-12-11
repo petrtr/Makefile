@@ -7,7 +7,8 @@ import UniformTypeIdentifiers
 enum DryRunState: Equatable {
     case idle
     case running
-    case done(output: String, status: Int32)
+    /// `command` — что именно запускалось: `make -n PORT=9000 serve`.
+    case done(command: String, output: String, status: Int32)
     case failed(String)
 }
 
@@ -168,7 +169,10 @@ final class MakefileProject: ObservableObject, Identifiable {
     }
 
     func setParameters(_ request: RunRequest, for target: String) {
+        let before = parameters(for: target)
         updateMemory { $0.setRequest(request, for: target) }
+        // Показанный пробный прогон сделан с прежними параметрами: убираем его.
+        if parameters(for: target) != before { dryRuns[target] = nil }
     }
 
     func isFavorite(_ target: String) -> Bool { memory.isFavorite(target) }
@@ -305,25 +309,28 @@ final class MakefileProject: ObservableObject, Identifiable {
         }
     }
 
-    /// `make -n target`: показывает команды, не выполняя их.
+    /// `make -n` с параметрами запуска цели: показывает команды, не выполняя их.
     /// Внимание: make при этом читает Makefile (`$(shell ...)`, пересборка include)
     /// и выполняет строки с `$(MAKE)` или `+`.
     func dryRun(_ target: String) async {
         let myGeneration = generation
+        let request = parameters(for: target)
         dryRuns[target] = .running
         let state: DryRunState
         do {
-            let r = try await ProcessRunner.make(["-n", target], makefile: url, timeout: 15)
+            let r = try await ProcessRunner.make(request.dryRunArguments, makefile: url, timeout: 15)
             if r.timedOut {
                 state = .failed(L("make -n не ответил за 15 секунд"))
             } else {
                 let output = [r.stdout, r.stderr].filter { !$0.isEmpty }.joined(separator: "\n")
-                state = .done(output: output.trimmingCharacters(in: .whitespacesAndNewlines), status: r.status)
+                state = .done(command: request.dryRunDisplayCommand,
+                              output: output.trimmingCharacters(in: .whitespacesAndNewlines), status: r.status)
             }
         } catch {
             state = .failed(error.localizedDescription)
         }
-        guard generation == myGeneration else { return }
+        // Файл перечитан или параметры поменялись, пока шёл прогон: результат уже не про них.
+        guard generation == myGeneration, parameters(for: target) == request, dryRuns[target] == .running else { return }
         dryRuns[target] = state
     }
 

@@ -62,6 +62,14 @@ public struct RunRequest: Codable, Hashable {
         return args
     }
 
+    /// Аргументы пробного прогона: те же флаги и переменные, что у запуска, и `-n`.
+    public var dryRunArguments: [String] { ["-n"] + makeArguments }
+
+    /// Пробный прогон в том виде, как его набрал бы человек: `make -n PORT=9000 serve`.
+    public var dryRunDisplayCommand: String {
+        (["make"] + dryRunArguments.map(ShellQuote.quote)).joined(separator: " ")
+    }
+
     /// Есть ли что-то кроме самих целей.
     public var hasOptions: Bool {
         alwaysMake || keepGoing || (jobs ?? 1) > 1 || !effectiveVariables.isEmpty
@@ -94,13 +102,19 @@ public struct RunRequest: Codable, Hashable {
     public var withoutOptions: RunRequest { RunRequest(targets: targets) }
 
     /// Имя переменной, которое make поймёт в `NAME=value` из командной строки.
+    /// make разрешает в именах почти всё (`image-tag`, `app.name`, `ПОРТ`), поэтому отсекаем только то,
+    /// что меняет смысл аргумента: начальный `-` (флаг), пробелы, `=`, `:`, `#`, `$`, скобки,
+    /// и `+`, `?`, `!` в конце (`A+=x` — это добавление к A, а `A!=cmd` выполняет команду).
     public static func isValidVariableName(_ name: String) -> Bool {
-        guard let first = name.unicodeScalars.first,
-              first == "_" || ("A"..."Z").contains(first) || ("a"..."z").contains(first) else { return false }
-        return name.unicodeScalars.allSatisfy {
-            $0 == "_" || ("A"..."Z").contains($0) || ("a"..."z").contains($0) || ("0"..."9").contains($0)
+        guard !name.isEmpty, !name.hasPrefix("-") else { return false }
+        if let last = name.last, "+?!".contains(last) { return false }
+        return name.unicodeScalars.allSatisfy { c in
+            !forbiddenInName.contains(c) && !CharacterSet.whitespacesAndNewlines.contains(c)
+                && !CharacterSet.controlCharacters.contains(c)
         }
     }
+
+    private static let forbiddenInName = CharacterSet(charactersIn: "=:#$(){}\\")
 }
 
 /// Кавычки для показа команды в терминальном виде.

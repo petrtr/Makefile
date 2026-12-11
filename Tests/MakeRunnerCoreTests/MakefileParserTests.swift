@@ -216,6 +216,70 @@ final class MakefileParserTests: XCTestCase {
         XCTAssertEqual(p.targets.first?.recipe, ["ifeq ($(OS),Darwin)", "open app", "endif"])
     }
 
+    func testConditionalWithElseInsideRecipe() {
+        let p = parse(
+            "run:",
+            "ifeq ($(OS),Darwin)",
+            "\topen app",
+            "else",
+            "\txdg-open app",
+            "endif",
+            "",
+            "CC = cc"
+        )
+        XCTAssertEqual(p.targets.first?.recipe, ["ifeq ($(OS),Darwin)", "open app", "else", "xdg-open app", "endif"])
+    }
+
+    /// Блок условий после правила, без строк рецепта внутри, к рецепту не относится.
+    func testTopLevelConditionalAfterRuleIsNotRecipe() {
+        let p = parse(
+            "build:",
+            "\tcc main.c",
+            "",
+            "ifeq ($(OS),Darwin)",
+            "LDFLAGS += -framework AppKit",
+            "else",
+            "LDFLAGS += -lm",
+            "endif",
+            "",
+            "test: build",
+            "\t./a.out"
+        )
+        XCTAssertEqual(p.targets.map(\.name), ["build", "test"])
+        XCTAssertEqual(p.targets[0].recipe, ["cc main.c"])
+        XCTAssertEqual(p.targets[1].recipe, ["./a.out"])
+    }
+
+    /// Цель внутри `ifdef CI`: закрывающий endif не попадает в её рецепт.
+    func testRuleInsideConditionalDoesNotGetEndif() {
+        let p = parse(
+            "ifdef CI",
+            "ci:",
+            "\techo ci",
+            "endif",
+            "",
+            "local:",
+            "\techo local"
+        )
+        XCTAssertEqual(p.targets.first(where: { $0.name == "ci" })?.recipe, ["echo ci"])
+        XCTAssertEqual(p.targets.first(where: { $0.name == "local" })?.recipe, ["echo local"])
+    }
+
+    func testConditionalAtEndOfFileAfterRule() {
+        let p = parse(
+            "build:",
+            "\tcc main.c",
+            "ifdef DEBUG",
+            "endif"
+        )
+        XCTAssertEqual(p.targets.first?.recipe, ["cc main.c"])
+    }
+
+    func testReferencedVariablesWithDashAndDot() {
+        XCTAssertEqual(MakefileParser.referencedVariables(in: ["docker push $(image-tag) ${app.name}"]),
+                       ["image-tag", "app.name"])
+    }
+
     func testWindowsLineEndings() {
         let p = MakefileParser.parse("a: ## Первая\r\n\techo a\r\nb:\r\n")
         XCTAssertEqual(names(p), ["a", "b"])

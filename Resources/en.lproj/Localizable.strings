@@ -152,7 +152,8 @@
 "Файл или цель без правила" = "File or target without a rule";
 "Показать команды (make -n)" = "Show Commands (make -n)";
 "Обновить" = "Refresh";
-"Покажет команды вместе с зависимостями и подставленными переменными, ничего не запуская. Учтите: make всё же выполняет строки с $(MAKE) или + и вызовы $(shell ...) в Makefile." = "Shows the commands with prerequisites and expanded variables without running anything. Note: make still runs lines with $(MAKE) or + and the $(shell ...) calls in the Makefile.";
+"Покажет команды вместе с зависимостями и подставленными переменными, ничего не запуская: %@. Учтите: make всё же выполняет строки с $(MAKE) или + и вызовы $(shell ...) в Makefile." = "Shows the commands with prerequisites and expanded variables without running anything: %@. Note: make still runs lines with $(MAKE) or + and the $(shell ...) calls in the Makefile.";
+"Такое имя нельзя передать make из командной строки: значение не попадёт в запуск" = "make can't take this name on the command line: the value won't be passed to the run";
 "make сообщает, что выполнять нечего (цель уже актуальна)." = "make says there is nothing to do (the target is up to date).";
 "make завершился с кодом %@" = "make exited with code %@";
 "(пусто)" = "(empty)";

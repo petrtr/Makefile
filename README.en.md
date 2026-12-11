@@ -10,7 +10,7 @@ output, answers to prompts, and parameters.
 Browse:
 - open a Makefile with ⌘O, by dragging a file or folder onto the window, or with "Open With" in Finder;
 - targets with descriptions from `target: ## description` or the comment above the target, grouped by `##@ Section`;
-- target details: prerequisites, variables used, recipe, and a dry run with `make -n`;
+- target details: prerequisites, variables used, recipe, and a dry run with `make -n` using the same variables and flags as the run;
 - "Open File" opens the Makefile (or included file) at the target's line in your editor
   (set the command in Settings, for example `code -g {file}:{line}`);
 - the file reloads by itself when you save it in an editor.

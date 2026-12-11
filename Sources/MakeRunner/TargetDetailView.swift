@@ -153,10 +153,14 @@ struct TargetDetailView: View {
             }
             switch state {
             case .idle, .running:
-                Text(L("Покажет команды вместе с зависимостями и подставленными переменными, ничего не запуская. Учтите: make всё же выполняет строки с $(MAKE) или + и вызовы $(shell ...) в Makefile."))
+                Text(L("Покажет команды вместе с зависимостями и подставленными переменными, ничего не запуская: %@. Учтите: make всё же выполняет строки с $(MAKE) или + и вызовы $(shell ...) в Makefile.", project.parameters(for: target.name).dryRunDisplayCommand))
                     .font(.caption)
                     .foregroundStyle(.secondary)
-            case let .done(output, status):
+            case let .done(command, output, status):
+                Text(command)
+                    .font(.system(.caption, design: .monospaced))
+                    .foregroundStyle(.secondary)
+                    .textSelection(.enabled)
                 if output.isEmpty {
                     Text(L("make сообщает, что выполнять нечего (цель уже актуальна)."))
                         .foregroundStyle(.secondary)
@@ -354,8 +358,7 @@ struct RunParametersView: View {
                 Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 12, verticalSpacing: 8) {
                     ForEach(candidates) { v in
                         GridRow {
-                            Text(v.name)
-                                .font(.system(.body, design: .monospaced).weight(.medium))
+                            variableName(v.name)
                             TextField(v.value.isEmpty ? L("(пусто)") : v.value, text: knownBinding(v.name))
                                 .textFieldStyle(.roundedBorder)
                                 .font(.system(.body, design: .monospaced))
@@ -372,9 +375,7 @@ struct RunParametersView: View {
                     }
                     ForEach(custom, id: \.name) { o in
                         GridRow {
-                            Text(o.name)
-                                .font(.system(.body, design: .monospaced).weight(.medium))
-                                .foregroundStyle(RunRequest.isValidVariableName(o.name) ? Color.primary : Color.red)
+                            variableName(o.name)
                             TextField(L("значение"), text: customBinding(o.name))
                                 .textFieldStyle(.roundedBorder)
                                 .font(.system(.body, design: .monospaced))
@@ -446,6 +447,16 @@ struct RunParametersView: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
+    }
+
+    /// Имя переменной; красное, если make его не примет и значение при запуске не передастся.
+    @ViewBuilder
+    private func variableName(_ name: String) -> some View {
+        let valid = RunRequest.isValidVariableName(name)
+        Text(name)
+            .font(.system(.body, design: .monospaced).weight(.medium))
+            .foregroundStyle(valid ? Color.primary : Color.red)
+            .help(valid ? "" : L("Такое имя нельзя передать make из командной строки: значение не попадёт в запуск"))
     }
 
     /// «= значение», вычисленное make; кнопка видна только для доверенных файлов.
