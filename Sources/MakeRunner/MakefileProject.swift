@@ -424,7 +424,7 @@ final class MakefileProject: ObservableObject, Identifiable {
         var info = stat()
         guard stat(url.path, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_size <= Int64(maxFileSize)
         else { return nil }
-        (try? String(contentsOf: url, encoding: .utf8))
+        return (try? String(contentsOf: url, encoding: .utf8))
             ?? (try? String(contentsOf: url, encoding: .isoLatin1))
     }
 
