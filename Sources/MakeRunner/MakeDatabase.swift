@@ -1,0 +1,146 @@
+import Foundation
+
+/// Что знает сам make (`make -pRrq`): цели из include-файлов, phony-флаги, `.DEFAULT_GOAL`.
+/// Внимание: make при этом читает Makefile и выполняет `$(shell ...)` в нём,
+/// поэтому вызываем это только когда в файле есть include.
+enum MakeDatabase {
+
+    struct Entry {
+        let name: String
+        var dependencies: [String]
+        var recipe: [String]
+        var isPhony: Bool
+        /// Файл и строка, где задан рецепт (если make это сообщил).
+        var sourceFile: String?
+        var line: Int?
+    }
+
+    struct Result {
+        var entries: [Entry] = []
+        var defaultGoal: String?
+        /// Почему не удалось получить базу (таймаут, ошибка make).
+        var error: String?
+    }
+
+    private static let sourceRegex = try! NSRegularExpression(
+        pattern: #"(?:commands|recipe) to execute \(from [`'‘](.+?)['’], line (\d+)\)"#)
+    private static let defaultGoalRegex = try! NSRegularExpression(
+        pattern: #"^\.DEFAULT_GOAL :?= (\S+)"#)
+    /// `target: VAR = value` — переменная для цели, а не правило.
+    private static let targetVarRegex = try! NSRegularExpression(
+        pattern: #"^\s*(?:(?:export|override|private)\s+)*[A-Za-z_][A-Za-z0-9_.\-]*\s*(?:\?=|::=|:=|\+=|!=|=)"#)
+
+    static func load(makefile: URL) async -> Result {
+        // `-q` ничего не собирает, `-p` печатает базу правил, `-r` убирает встроенные правила
+        // (встроенные переменные оставляем: от них могут зависеть условия в Makefile).
+        // `:` как цель — пустой «вопрос», чтобы make не проверял цель по умолчанию.
+        let r: ProcessResult
+        do {
+            r = try await ProcessRunner.make(["-prq", ":"], makefile: makefile, timeout: 8)
+        } catch {
+            return Result(error: "Не удалось запустить make: \(error.localizedDescription)")
+        }
+        if r.timedOut { return Result(error: "make -p не ответил за 8 секунд") }
+        var result = parse(r.stdout)
+        if !r.stdout.contains("# Files") {
+            let message = r.stderr.trimmingCharacters(in: .whitespacesAndNewlines)
+            result.error = message.isEmpty ? "make не вернул список целей" : String(message.prefix(600))
+        }
+        return result
+    }
+
+    static func parse(_ output: String) -> Result {
+        var result = Result()
+        var byName: [String: Int] = [:]          // имя -> индекс в entries (правила `::` повторяются)
+        var inFiles = false
+        var notATarget = false
+        var current: Entry?
+        var recipeContinues = false              // прошлая строка рецепта кончалась на `\`
+
+        func flush() {
+            guard let c = current else { return }
+            if let i = byName[c.name] {
+                result.entries[i].recipe += c.recipe
+                result.entries[i].isPhony = result.entries[i].isPhony || c.isPhony
+                result.entries[i].dependencies += c.dependencies.filter { !result.entries[i].dependencies.contains($0) }
+                if result.entries[i].sourceFile == nil {
+                    result.entries[i].sourceFile = c.sourceFile
+                    result.entries[i].line = c.line
+                }
+            } else {
+                byName[c.name] = result.entries.count
+                result.entries.append(c)
+            }
+            current = nil
+        }
+
+        for line in output.components(separatedBy: "\n") {
+            // Если make перечитал Makefile (пересобрав include), база печатается заново: берём последнюю.
+            if line.hasPrefix("# Make data base, printed on") {
+                result = Result()
+                byName = [:]
+                current = nil
+                inFiles = false
+                continue
+            }
+            if !inFiles {
+                if line.hasPrefix("# Files") { inFiles = true }
+                else if let m = firstMatch(defaultGoalRegex, line) { result.defaultGoal = m[1] }
+                continue
+            }
+            if line.hasPrefix("# Finished Make data base") || line.hasPrefix("# VPATH Search Paths") {
+                flush(); inFiles = false; continue
+            }
+
+            // Продолжение строки рецепта печатается без таба.
+            if recipeContinues {
+                current?.recipe.append(line)
+                recipeContinues = line.hasSuffix("\\")
+                continue
+            }
+            if line.hasPrefix("# Not a target") { notATarget = true; continue }
+            if line.hasPrefix("\t") {
+                current?.recipe.append(String(line.dropFirst()))
+                recipeContinues = line.hasSuffix("\\")
+                continue
+            }
+            if line.isEmpty { flush(); continue }
+            if line.hasPrefix("#") {
+                if line.contains("Phony target") { current?.isPhony = true }
+                if let m = firstMatch(sourceRegex, line) {
+                    current?.sourceFile = m[1]
+                    current?.line = Int(m[2])
+                }
+                continue
+            }
+
+            // Строка вида `name: deps` (но не `name := value`).
+            guard let colon = line.firstIndex(of: ":") else { continue }
+            let after = line.index(after: colon)
+            if after < line.endIndex, line[after] == "=" { continue }
+
+            flush()
+            let name = String(line[..<colon])
+            if notATarget { notATarget = false; continue }
+            guard MakefileParser.isUserTarget(name), !name.contains(" ") else { continue }
+
+            var depsPart = String(line[after...])
+            if depsPart.hasPrefix(":") { depsPart.removeFirst() }
+            if firstMatch(targetVarRegex, depsPart) != nil { continue }
+            if let bar = depsPart.firstIndex(of: "|") { depsPart = String(depsPart[..<bar]) }
+            let deps = depsPart.split(whereSeparator: { $0 == " " || $0 == "\t" }).map(String.init)
+            current = Entry(name: name, dependencies: deps, recipe: [], isPhony: false)
+        }
+        flush()
+        return result
+    }
+
+    private static func firstMatch(_ regex: NSRegularExpression, _ s: String) -> [String]? {
+        let ns = s as NSString
+        guard let m = regex.firstMatch(in: s, range: NSRange(location: 0, length: ns.length)) else { return nil }
+        return (0..<m.numberOfRanges).map { i in
+            let r = m.range(at: i)
+            return r.location == NSNotFound ? "" : ns.substring(with: r)
+        }
+    }
+}

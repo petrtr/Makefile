@@ -1,0 +1,95 @@
+import AppKit
+import SwiftUI
+
+@main
+struct MakeRunnerApp: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
+    @StateObject private var store = AppStore.shared
+
+    var body: some Scene {
+        Window(AppDelegate.windowTitle, id: "main") {
+            ContentView()
+                .environmentObject(store)
+                .frame(minWidth: 760, minHeight: 460)
+        }
+        .commands {
+            CommandGroup(replacing: .newItem) {
+                Button("Открыть Makefile…") { store.showOpenPanel() }
+                    .keyboardShortcut("o")
+            }
+            CommandGroup(after: .newItem) {
+                Button("Перечитать Makefile") {
+                    if let p = store.selectedProject { Task { await p.reload() } }
+                }
+                .keyboardShortcut("r")
+                .disabled(store.selectedProject == nil)
+            }
+        }
+
+        Settings {
+            SettingsView()
+        }
+    }
+}
+
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    static let windowTitle = "MakeRunner"
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        // Нужно при запуске без .app (swift run): иначе нет иконки в Dock и меню.
+        NSApp.setActivationPolicy(.regular)
+        NSApp.activate(ignoringOtherApps: true)
+        // PATH из login-shell считаем заранее, чтобы первый запуск не ждал.
+        DispatchQueue.global(qos: .utility).async { _ = ShellEnvironment.environment }
+        // Файлы из командной строки (`MakeRunner path/Makefile`) AppKit сам передаёт
+        // в application(_:open:), поэтому отдельно argv не разбираем.
+    }
+
+    /// Finder: «Открыть с помощью → MakeRunner», перетаскивание на иконку, `open -a`, аргументы запуска.
+    func application(_ application: NSApplication, open urls: [URL]) {
+        Task { @MainActor in
+            urls.forEach { AppStore.shared.open($0) }
+            // При запуске «с файлом» SwiftUI может не показать окно: проверяем и показываем.
+            try? await Task.sleep(nanoseconds: 300_000_000)
+            Self.ensureMainWindow()
+        }
+    }
+
+    /// Выход при идущих командах — только после подтверждения.
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        let running = RunSession.alive.values
+        guard !running.isEmpty else { return .terminateNow }
+        let names = running.map(\.target).sorted().joined(separator: ", ")
+        let alert = NSAlert()
+        alert.messageText = "Остановить запущенные команды и выйти?"
+        alert.informativeText = "Ещё работают: \(names)."
+        alert.addButton(withTitle: "Остановить и выйти")
+        alert.addButton(withTitle: "Отмена")
+        return alert.runModal() == .alertFirstButtonReturn ? .terminateNow : .terminateCancel
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        RunSession.alive.values.forEach { $0.terminateNow() }
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        true
+    }
+
+    @MainActor
+    static func ensureMainWindow() {
+        if NSApp.windows.contains(where: { $0.isVisible && $0.canBecomeMain }) { return }
+        // Окно уже создано, но скрыто.
+        if let window = NSApp.windows.first(where: {
+            $0.canBecomeMain && ($0.identifier?.rawValue.hasPrefix("main") == true || $0.title == windowTitle)
+        }) {
+            window.makeKeyAndOrderFront(nil)
+            return
+        }
+        // Окна нет: просим SwiftUI открыть его через пункт меню «Окно → MakeRunner».
+        if let item = NSApp.windowsMenu?.items.first(where: { $0.title == windowTitle }),
+           let action = item.action {
+            NSApp.sendAction(action, to: item.target, from: item)
+        }
+    }
+}

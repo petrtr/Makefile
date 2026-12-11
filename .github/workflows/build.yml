@@ -1,0 +1,45 @@
+name: Build MakeRunner
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: macOS (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            runner: macos-26
+          - arch: x86_64
+            runner: macos-26-intel
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Build and verify app
+        run: |
+          make app
+          codesign --verify --deep --strict build/MakeRunner.app
+
+      - name: Package app
+        run: ditto -c -k --keepParent build/MakeRunner.app build/MakeRunner-macos-${{ matrix.arch }}.zip
+
+      - name: Upload app
+        uses: actions/upload-artifact@v7
+        with:
+          path: build/MakeRunner-macos-${{ matrix.arch }}.zip
+          if-no-files-found: error
+          archive: false
