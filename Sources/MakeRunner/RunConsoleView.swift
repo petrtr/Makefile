@@ -13,6 +13,9 @@ struct RunConsoleView: View {
     /// Доступ к окну вывода для кнопки поиска.
     @State private var output = OutputController()
     @FocusState private var inputFocused: Bool
+    /// Когда поле ответа последний раз потеряло фокус: при замене поля на поле пароля (и обратно)
+    /// SwiftUI создаёт его заново, и фокус надо вернуть.
+    @State private var inputBlurredAt: Date?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -38,6 +41,13 @@ struct RunConsoleView: View {
     private func focusIfRequested() {
         // Фокус в поле ответа — только при явном запуске; иначе он уводил бы фокус из списка целей.
         guard session.focusInputOnStart, session.state.isActive else { return }
+        DispatchQueue.main.async { inputFocused = true }
+    }
+
+    /// Возвращает фокус в поле ответа, если он был там только что (поле пересоздано).
+    private func restoreInputFocus() {
+        let justLost = inputBlurredAt.map { Date().timeIntervalSince($0) < 0.5 } ?? false
+        guard inputFocused || justLost else { return }
         DispatchQueue.main.async { inputFocused = true }
     }
 
@@ -147,8 +157,9 @@ struct RunConsoleView: View {
             .focused($inputFocused)
             .onAppear(perform: focusIfRequested)
             .onChange(of: inputFocused) { focused in
-                if focused { session.refreshPasswordHint() }
+                if focused { session.refreshPasswordHint() } else { inputBlurredAt = Date() }
             }
+            .onChange(of: session.looksLikePasswordPrompt) { _ in restoreInputFocus() }
             .onSubmit {
                 session.sendLine(input)
                 input = ""
@@ -160,6 +171,7 @@ struct RunConsoleView: View {
             if session.looksLikePasswordPrompt {
                 Button {
                     revealSecret.toggle()
+                    restoreInputFocus()
                 } label: {
                     Label(revealSecret ? L("Скрыть ввод") : L("Показать ввод"),
                           systemImage: revealSecret ? "eye.slash" : "eye")

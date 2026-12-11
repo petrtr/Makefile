@@ -129,6 +129,15 @@ final class RunRequestTests: XCTestCase {
         XCTAssertEqual(try JSONDecoder().decode(ProjectMemory.self, from: data), m)
     }
 
+    func testConfirmationMatchesWordsNotSubstrings() {
+        for name in ["deploy", "release-prod", "db:drop", "deployProd", "publish_docs", "k8s/rollback", "PROD"] {
+            XCTAssertTrue(ProjectMemory.defaultConfirmation(for: name), name)
+        }
+        for name in ["product-build", "reproduce", "dropdown", "build", "prodigy", "unreleased"] {
+            XCTAssertFalse(ProjectMemory.defaultConfirmation(for: name), name)
+        }
+    }
+
     func testConfirmationDefaultsAndOverrides() {
         var m = ProjectMemory()
         XCTAssertTrue(m.needsConfirmation("deploy"))

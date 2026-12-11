@@ -80,7 +80,7 @@
 "Цель для запуска (несколько — через пробел)" = "Target to run (separate several with spaces)";
 "Цель для запуска" = "Target to run";
 "Нет подходящих целей" = "No matching targets";
-"Enter — запустить первую, щелчок — любую. Параметры целей учитываются." = "Enter runs the first one, a click runs any. Target parameters are applied.";
+"↑ ↓ — выбрать, Enter — запустить, щелчок — любую. Параметры целей учитываются." = "↑ ↓ to choose, Enter to run, click any. Target parameters apply.";
 "Выбрать запуск" = "Choose a run";
 "Стоп" = "Stop";
 "Остановить, как Ctrl+C (⌘.)" = "Stop, like Ctrl+C (⌘.)";
@@ -194,3 +194,14 @@
 "Отозвать" = "Revoke";
 "Отозвать у всех" = "Revoke All";
 "Для этих файлов make сам читает Makefile: список целей из подключённых файлов, «Вычислить», пробный прогон. Доверие привязано к пути: если файл изменится, например после git pull, make прочитает уже новую версию." = "For these files make reads the Makefile itself: targets from included files, Evaluate, dry run. Trust is tied to the path: if the file changes, for example after git pull, make reads the new version.";
+"Список целей может быть неполным: make -p не смог прочитать файл.\n%@" = "The target list may be incomplete: make -p couldn't read the file.\n%@";
+"Список целей может быть неполным" = "The target list may be incomplete";
+"Закрыть Makefile" = "Close Makefile";
+"Закрыть этот Makefile (⌘W)" = "Close this Makefile (⌘W)";
+"Читается…" = "Reading…";
+"Перечитать окружение" = "Reload Environment";
+"make запускается с переменными окружения вашей оболочки (PATH, nvm, pyenv…). Если вы поменяли .zprofile или .zshrc, перечитайте окружение: изменения подействуют на следующие запуски." = "make runs with your shell's environment variables (PATH, nvm, pyenv…). If you changed .zprofile or .zshrc, reload the environment: the changes apply to the next runs.";
+"Окружение команд" = "Command Environment";
+"Окружение взято из интерактивной оболочки %@, как в Терминале." = "The environment comes from the interactive shell %@, as in Terminal.";
+"Интерактивная оболочка %@ не ответила за 6 секунд (например, .zshrc запускает tmux): взят только PATH из login-оболочки, без .zshrc." = "The interactive shell %@ didn't respond within 6 seconds (for example, .zshrc starts tmux): only PATH from the login shell is used, without .zshrc.";
+"Оболочка не ответила: используется PATH приложения и стандартные папки Homebrew." = "The shell didn't respond: the app's PATH and the standard Homebrew folders are used.";

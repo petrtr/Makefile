@@ -28,6 +28,12 @@ struct MakeRunnerApp: App {
                 }
                 .keyboardShortcut("r")
                 .disabled(store.selectedProject == nil)
+                // Пока открыт один файл, ⌘W остаётся у «Закрыть окно».
+                Button(L("Закрыть Makefile")) {
+                    if let p = store.selectedProject { store.close(p) }
+                }
+                .keyboardShortcut(store.projects.count > 1 ? KeyboardShortcut("w") : nil)
+                .disabled(store.selectedProject == nil)
             }
             CommandMenu(L("Запуск")) {
                 Button(L("Запустить выбранную цель")) { RunCommands.runSelected() }
@@ -92,6 +98,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        ProjectMemoryStore.flushPending()
         RunSession.alive.values.forEach { $0.terminateNow() }
     }
 

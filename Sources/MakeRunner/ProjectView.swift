@@ -113,6 +113,20 @@ struct ProjectView: View {
     private var sidebarHeader: some View {
         HStack(spacing: 6) {
             SearchField(text: $project.search, prompt: L("Поиск цели"))
+            if let error = project.databaseError {
+                // Список целей неполный: make -p не смог прочитать файл. Подробности — в «Обзоре».
+                Button {
+                    project.selection = Self.overviewTag
+                } label: {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.orange)
+                        .frame(width: 22, height: 22)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(L("Список целей может быть неполным: make -p не смог прочитать файл.\n%@", error))
+                .accessibilityLabel(L("Список целей может быть неполным"))
+            }
             Button {
                 project.selection = Self.overviewTag
             } label: {

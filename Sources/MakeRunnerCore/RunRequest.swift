@@ -227,10 +227,37 @@ public struct ProjectMemory: Codable, Equatable {
     }
 
     /// Цели, которые что-то выкладывают или удаляют: по умолчанию перед ними спрашиваем.
+    /// Сравниваются слова имени (`release-prod`, `db:drop`, `deployProd`), а не подстроки:
+    /// `product-build`, `reproduce` и `dropdown` подтверждения не требуют.
     public static func defaultConfirmation(for target: String) -> Bool {
-        let name = target.lowercased()
-        let risky = ["deploy", "release", "publish", "prod", "destroy", "drop", "purge", "uninstall", "rollback"]
-        return risky.contains { name.contains($0) }
+        words(of: target).contains { riskyWords.contains($0) }
+    }
+
+    private static let riskyWords: Set<String> = [
+        "deploy", "deployment", "release", "publish", "prod", "production", "destroy", "drop", "purge",
+        "uninstall", "rollback",
+    ]
+
+    /// Слова имени: разделители `-`, `_`, `.`, `/`, `:` и переход от строчной буквы к заглавной.
+    static func words(of name: String) -> [String] {
+        var words: [String] = []
+        var current = ""
+        var previousLower = false
+        for c in name {
+            if !(c.isLetter || c.isNumber) {
+                if !current.isEmpty { words.append(current.lowercased()); current = "" }
+                previousLower = false
+                continue
+            }
+            if c.isUppercase && previousLower && !current.isEmpty {
+                words.append(current.lowercased())
+                current = ""
+            }
+            current.append(c)
+            previousLower = c.isLowercase
+        }
+        if !current.isEmpty { words.append(current.lowercased()) }
+        return words
     }
 
     /// Спрашивать ли перед запуском цели.

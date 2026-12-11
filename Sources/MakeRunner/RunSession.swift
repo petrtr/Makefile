@@ -29,14 +29,6 @@ final class RunOutput: ObservableObject {
 
     var plainText: String { transcript.string }
 
-    /// Папка Makefile: от неё считаются относительные пути в сообщениях об ошибках.
-    let baseDirectory: URL
-    /// Проверенные пути: существует ли файл (вывод часто повторяет одни и те же файлы).
-    private var existingFiles: [String: Bool] = [:]
-
-    init(baseDirectory: URL) {
-        self.baseDirectory = baseDirectory
-    }
 
     /// Ссылка на открытие файла в редакторе: `makerunner-open:?path=…&line=…`.
     static func link(path: String, line: Int) -> URL? {
@@ -52,25 +44,6 @@ final class RunOutput: ObservableObject {
               let path = items.first(where: { $0.name == "path" })?.value,
               let line = items.first(where: { $0.name == "line" })?.value.flatMap(Int.init) else { return nil }
         return (path, line)
-    }
-
-    /// Превращает `файл:строка` в выводе в ссылки, если такой файл есть.
-    private func linkFileReferences(_ text: NSAttributedString) -> NSAttributedString {
-        let refs = FileReferenceFinder.references(in: text.string)
-        guard !refs.isEmpty else { return text }
-        let result = NSMutableAttributedString(attributedString: text)
-        for ref in refs {
-            let url = FileReferenceFinder.resolve(ref.path, relativeTo: baseDirectory)
-            if existingFiles[url.path] == nil {
-                var isDir: ObjCBool = false
-                existingFiles[url.path] = FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir)
-                    && !isDir.boolValue
-            }
-            if existingFiles[url.path] == true, let link = Self.link(path: url.path, line: ref.line) {
-                result.addAttribute(.link, value: link, range: ref.range)
-            }
-        }
-        return result
     }
 
     /// Изменения начиная с абсолютного номера; nil — они уже выброшены, нужно взять `transcript`.
@@ -94,9 +67,8 @@ final class RunOutput: ObservableObject {
         for segment in segments {
             switch segment {
             case let .text(text):
-                let linked = linkFileReferences(text)
-                transcript.append(linked)
-                ops.append(.append(linked))
+                transcript.append(text)
+                ops.append(.append(text))
             case let .backspace(n):
                 transcript.deleteLastCharacters(n)
                 ops.append(.deleteBack(n))
@@ -119,6 +91,49 @@ final class RunOutput: ObservableObject {
             opsBase += drop
         }
         version += 1
+    }
+}
+
+/// Превращает `файл:строка` в выводе в ссылки, если такой файл есть. Работает на очереди разбора вывода,
+/// чтобы проверка файлов (на сетевом диске — медленная) не задерживала главный поток.
+final class FileLinker {
+    /// Папка Makefile: от неё считаются относительные пути в сообщениях об ошибках.
+    private let baseDirectory: URL
+    /// Проверенные пути. Найденный файл запоминается до конца запуска, ненайденный — на несколько секунд:
+    /// файл может появиться во время сборки.
+    private var existing: [String: Bool] = [:]
+    private var missingCheckedAt: [String: Date] = [:]
+    private static let missingTTL: TimeInterval = 3
+
+    init(baseDirectory: URL) {
+        self.baseDirectory = baseDirectory
+    }
+
+    func link(_ text: NSAttributedString) -> NSAttributedString {
+        let refs = FileReferenceFinder.references(in: text.string)
+        guard !refs.isEmpty else { return text }
+        let result = NSMutableAttributedString(attributedString: text)
+        for ref in refs {
+            let url = FileReferenceFinder.resolve(ref.path, relativeTo: baseDirectory)
+            if exists(url.path), let link = RunOutput.link(path: url.path, line: ref.line) {
+                result.addAttribute(.link, value: link, range: ref.range)
+            }
+        }
+        return result
+    }
+
+    private func exists(_ path: String) -> Bool {
+        if existing[path] == true { return true }
+        if let checked = missingCheckedAt[path], Date().timeIntervalSince(checked) < Self.missingTTL { return false }
+        var isDir: ObjCBool = false
+        let found = FileManager.default.fileExists(atPath: path, isDirectory: &isDir) && !isDir.boolValue
+        if found {
+            existing[path] = true
+            missingCheckedAt[path] = nil
+        } else {
+            missingCheckedAt[path] = Date()
+        }
+        return found
     }
 }
 
@@ -193,6 +208,7 @@ final class RunSession: ObservableObject, Identifiable, @unchecked Sendable {
     // Только для фонового чтения.
     private let ansi = AnsiParser()
     private var undecoded = Data()
+    private let linker: FileLinker
 
     /// Команда в том виде, как её набрал бы человек.
     var commandLine: String { request.displayCommand }
@@ -203,7 +219,8 @@ final class RunSession: ObservableObject, Identifiable, @unchecked Sendable {
     init(request: RunRequest, makefile: URL) {
         self.request = request
         self.makefile = makefile
-        self.output = RunOutput(baseDirectory: makefile.deletingLastPathComponent())
+        self.output = RunOutput()
+        self.linker = FileLinker(baseDirectory: makefile.deletingLastPathComponent())
     }
 
     // MARK: - Управление
@@ -343,6 +360,10 @@ final class RunSession: ObservableObject, Identifiable, @unchecked Sendable {
             let (text, tail) = Self.splitUTF8(undecoded)
             undecoded = tail
             segments = ansi.feed(text).segments
+        }
+        segments = segments.map { segment in
+            if case let .text(text) = segment { return .text(linker.link(text)) }
+            return segment
         }
 
         lock.lock()

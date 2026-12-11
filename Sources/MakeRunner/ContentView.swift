@@ -38,7 +38,7 @@ struct ContentView: View {
                     Button { store.close(p) } label: {
                         Label(L("Закрыть"), systemImage: "xmark")
                     }
-                    .help(L("Закрыть этот Makefile"))
+                    .help(store.projects.count > 1 ? L("Закрыть этот Makefile (⌘W)") : L("Закрыть этот Makefile"))
                 }
             }
         }
@@ -91,7 +91,8 @@ struct WelcomeView: View {
                         } label: {
                             HStack {
                                 Image(systemName: "doc.text")
-                                Text(url.deletingLastPathComponent().lastPathComponent)
+                                // Папка и имя файла, как в заголовке окна: два Makefile из одной папки различимы.
+                                Text("\(url.deletingLastPathComponent().lastPathComponent)/\(url.lastPathComponent)")
                                     .fontWeight(.medium)
                                 Text(url.deletingLastPathComponent().path)
                                     .foregroundStyle(.secondary)

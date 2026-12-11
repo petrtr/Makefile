@@ -78,4 +78,10 @@ final class ProcessRunnerTests: XCTestCase {
         let child = try XCTUnwrap(pid_t(text.trimmingCharacters(in: .whitespacesAndNewlines)))
         XCTAssertTrue(waitUntilDead(child), "команда из $(shell) пережила таймаут make")
     }
+
+    func testShellEnvironmentReload() {
+        ShellEnvironment.reload()
+        XCTAssertNotNil(ShellEnvironment.environment["PATH"])
+        XCTAssertNil(ShellEnvironment.environment["MAKEFLAGS"])
+    }
 }

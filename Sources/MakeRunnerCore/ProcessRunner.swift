@@ -32,8 +32,44 @@ private extension POSIXError {
 /// Приложения из Finder получают урезанное окружение, поэтому берём его у оболочки пользователя:
 /// сначала из интерактивной login-оболочки (там читаются и .zprofile, и .zshrc: nvm, pyenv,
 /// JAVA_HOME…), а если она не ответила за несколько секунд — хотя бы PATH из login-оболочки.
-/// Вычисляется один раз, всегда вне главного потока.
+/// Вычисляется при первом обращении (всегда вне главного потока) и заново по `reload()`.
 public enum ShellEnvironment {
+    /// Откуда взято окружение.
+    public enum Source: Equatable, Sendable {
+        /// Интерактивная login-оболочка: всё окружение, как в Терминале.
+        case interactiveShell(String)
+        /// Интерактивная оболочка не ответила: только PATH из login-оболочки (без .zshrc).
+        case loginShellPath(String)
+        /// Оболочка не ответила совсем: PATH приложения и стандартные папки Homebrew.
+        case fallback
+    }
+
+    private static let lock = NSLock()
+    private static var cached: (environment: [String: String], source: Source)?
+
+    /// Окружение для make. Первое обращение может занять несколько секунд: не на главном потоке.
+    public static var environment: [String: String] { current.environment }
+
+    /// Откуда взято окружение (для настроек).
+    public static var source: Source { current.source }
+
+    /// Перечитать окружение у оболочки (например, после правки .zshrc). Не на главном потоке.
+    public static func reload() {
+        lock.lock()
+        cached = nil
+        lock.unlock()
+        _ = current
+    }
+
+    private static var current: (environment: [String: String], source: Source) {
+        lock.lock()
+        defer { lock.unlock() }
+        if let cached { return cached }
+        let value = capture()
+        cached = value
+        return value
+    }
+
     /// Переменные, которые нельзя передавать в make: они меняют его поведение
     /// (например, MAKEFLAGS=-n от родительского make превращает запуск в пробный прогон).
     private static let dropped: Set<String> = [
@@ -41,17 +77,21 @@ public enum ShellEnvironment {
         "PWD", "OLDPWD", "SHLVL", "_", "TERM_SESSION_ID",
     ]
 
-    public static let environment: [String: String] = {
+    private static func capture() -> (environment: [String: String], source: Source) {
         var env = ProcessInfo.processInfo.environment
         let shell = env["SHELL"] ?? "/bin/zsh"
+        let source: Source
 
         if let full = captureFullEnvironment(shell: shell, base: env) {
             for (key, value) in full { env[key] = value }
+            source = .interactiveShell(shell)
         } else if let path = capturePath(shell: shell, base: env) {
             env["PATH"] = path
+            source = .loginShellPath(shell)
         } else {
             let extra = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
             env["PATH"] = [env["PATH"], extra].compactMap { $0 }.joined(separator: ":")
+            source = .fallback
         }
         for key in dropped { env[key] = nil }
 
@@ -60,8 +100,8 @@ public enum ShellEnvironment {
         if env["LC_ALL"] == nil && env["LC_CTYPE"] == nil && env["LANG"] == nil {
             env["LANG"] = utf8Locale()
         }
-        return env
-    }()
+        return (env, source)
+    }
 
     /// Всё окружение из `$SHELL -l -i`. Метки защищают от баннеров и прочего вывода из rc-файлов.
     private static func captureFullEnvironment(shell: String, base: [String: String]) -> [String: String]? {
