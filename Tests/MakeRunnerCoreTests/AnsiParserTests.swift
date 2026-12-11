@@ -4,13 +4,10 @@ import XCTest
 
 final class AnsiParserTests: XCTestCase {
     /// Применяет вывод так же, как окно вывода: текст, Backspace, очистка строки.
-    private func render(_ chunks: String..., parser: AnsiParser = AnsiParser()) -> (NSMutableAttributedString, Int32?) {
+    private func render(_ chunks: String..., parser: AnsiParser = AnsiParser()) -> NSMutableAttributedString {
         let out = NSMutableAttributedString()
-        var exitCode: Int32?
         for chunk in chunks {
-            let result = parser.feed(chunk)
-            if let code = result.exitCode { exitCode = code }
-            for segment in result.segments {
+            for segment in parser.feed(chunk).segments {
                 switch segment {
                 case let .text(text): out.append(text)
                 case let .backspace(n): out.deleteLastCharacters(n)
@@ -18,7 +15,7 @@ final class AnsiParserTests: XCTestCase {
                 }
             }
         }
-        return (out, exitCode)
+        return out
     }
 
     private func text(_ chunks: String...) -> String {
@@ -41,7 +38,7 @@ final class AnsiParserTests: XCTestCase {
     }
 
     func testPlainTextAndColors() {
-        let (out, _) = render("\u{1B}[31mred\u{1B}[0m ok\n")
+        let out = render("\u{1B}[31mred\u{1B}[0m ok\n")
         XCTAssertEqual(out.string, "red ok\n")
         XCTAssertEqual(color(out, at: 0), NSColor.systemRed)
         XCTAssertEqual(color(out, at: 4), NSColor.textColor)
@@ -60,16 +57,28 @@ final class AnsiParserTests: XCTestCase {
     }
 
     func testSequenceSplitBetweenChunks() {
-        let (out, _) = render("\u{1B}[3", "1mX\u{1B}", "[0mY")
+        let out = render("\u{1B}[3", "1mX\u{1B}", "[0mY")
         XCTAssertEqual(out.string, "XY")
         XCTAssertEqual(color(out, at: 0), NSColor.systemRed)
         XCTAssertEqual(color(out, at: 1), NSColor.textColor)
     }
 
-    func testExitCodeMarker() {
-        let (out, code) = render("done\n\u{1B}]7770;2\u{07}")
-        XCTAssertEqual(out.string, "done\n")
-        XCTAssertEqual(code, 2)
+    func testOSCIsHiddenFromOutput() {
+        XCTAssertEqual(render("done\n\u{1B}]7770;2\u{07}").string, "done\n")
+    }
+
+    /// R14: цвет подчёркивания (SGR 58) не сбрасывает остальное оформление.
+    func testUnderlineColorDoesNotResetStyle() {
+        let out = render("\u{1B}[31m\u{1B}[58;2;0;255;0mX\u{1B}[58;5;10mY\u{1B}[59mZ")
+        XCTAssertEqual(out.string, "XYZ")
+        for i in 0..<3 { XCTAssertEqual(color(out, at: i), NSColor.systemRed) }
+    }
+
+    /// R14: незакрытая ESC ] перед длинным не-ASCII текстом не теряет этот текст.
+    func testUnterminatedOSCBeforeNonASCIIText() {
+        // 3000 символов — меньше предела в символах, но больше в байтах UTF-8.
+        let tail = String(repeating: "я", count: 3000)
+        XCTAssertTrue(text("\u{1B}]0;title" + tail).hasSuffix("яяяяя"))
     }
 
     /// A13: незакрытая последовательность `ESC ]` не проглатывает весь дальнейший вывод.
@@ -91,7 +100,7 @@ final class AnsiParserTests: XCTestCase {
 
     /// A14: непонятный параметр не сбрасывает оформление.
     func testUnknownSGRParameterKeepsStyle() {
-        let (out, _) = render("\u{1B}[31m\u{1B}[4:3mX")
+        let out = render("\u{1B}[31m\u{1B}[4:3mX")
         XCTAssertEqual(color(out, at: 0), NSColor.systemRed)
         XCTAssertNotNil(out.attribute(.underlineStyle, at: 0, effectiveRange: nil))
     }
@@ -102,13 +111,13 @@ final class AnsiParserTests: XCTestCase {
 
     /// A16: табуляция через 8 символов.
     func testTabStopsAreEightCharacters() {
-        let (out, _) = render("a\tb")
+        let out = render("a\tb")
         let style = out.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle
         XCTAssertEqual(style?.defaultTabInterval ?? 0, AnsiParser.charWidth * 8, accuracy: 0.01)
     }
 
     func testTrueColorAnd256() {
-        let (out, _) = render("\u{1B}[38;2;255;0;0mR\u{1B}[38;5;46mG")
+        let out = render("\u{1B}[38;2;255;0;0mR\u{1B}[38;5;46mG")
         let r = color(out, at: 0)?.usingColorSpace(.sRGB)
         XCTAssertEqual(r?.redComponent ?? 0, 1, accuracy: 0.01)
         XCTAssertEqual(r?.greenComponent ?? 1, 0, accuracy: 0.01)

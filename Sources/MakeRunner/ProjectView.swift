@@ -414,7 +414,6 @@ struct TrustBanner: View {
     }
 }
 
-/// Склонение по числу: 1 цель, 2 цели, 5 целей.
 /// Разделитель между карточкой и панелью вывода: тянется мышью, высота панели сохраняется.
 struct SplitHandle: View {
     @Binding var height: Double
