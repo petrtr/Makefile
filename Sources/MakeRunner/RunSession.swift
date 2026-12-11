@@ -66,24 +66,14 @@ final class RunOutput: ObservableObject {
         }
         version += 1
     }
-
-    /// Последняя строка вывода (для подсказки про ввод пароля).
-    var lastLine: String {
-        let ns = transcript.string as NSString
-        let nl = ns.range(of: "\n", options: .backwards)
-        let start = nl.location == NSNotFound ? 0 : nl.location + 1
-        let length = min(ns.length - start, 300)
-        return ns.substring(with: NSRange(location: ns.length - length, length: length))
-    }
 }
 
 /// Один запуск цели: процесс make в псевдотерминале, его вывод и состояние.
 ///
-/// make запускается через `/usr/bin/script`: он создаёт псевдотерминал, поэтому команды
-/// видят «настоящий терминал» — выводят цвета и могут задавать вопросы (`read`, `y/N`).
-/// Ctrl+C, отправленный в stdin, доходит до всей группы процессов, как в Терминале.
-/// Внутри `/bin/sh` настраивает терминал (UTF-8, ширина) и после make печатает служебную
-/// последовательность с кодом завершения: так код точный, даже если в фоне остались процессы.
+/// make запускается в собственном псевдотерминале (`PTYProcess`), поэтому команды видят
+/// «настоящий терминал» — выводят цвета и могут задавать вопросы (`read`, `y/N`, пароль).
+/// make — лидер новой сессии: Ctrl+C из терминала доходит до всех его процессов, «Стоп»
+/// останавливает всю группу, а код завершения берётся прямо из waitpid.
 ///
 /// Состояние меняется только на главной очереди. Чтение и разбор вывода идут в фоне.
 final class RunSession: ObservableObject, Identifiable, @unchecked Sendable {
@@ -118,25 +108,24 @@ final class RunSession: ObservableObject, Identifiable, @unchecked Sendable {
     @Published private(set) var endedAt: Date?
     /// make завершился, но в фоне остались запущенные им процессы.
     @Published private(set) var processAlive = false
-    /// Последняя строка вывода похожа на запрос пароля.
+    /// Команда выключила эхо — ждёт пароль или другой скрытый ввод.
     @Published private(set) var looksLikePasswordPrompt = false
 
     let output = RunOutput()
     var plainText: String { output.plainText }
 
-    private var process: Process?
-    private var stdinHandle: FileHandle?
+    private var pty: PTYProcess?
+    private let readQueue = DispatchQueue(label: "makerunner.output")
     private let writeQueue = DispatchQueue(label: "makerunner.stdin")
     private var outputClosed = false
     private var exitStatus: Int32?
-    private var markerStatus: Int32?
+    private var groupTimer: Timer?
     private var stopRequested = false
     private var interruptSent = false
 
     // Данные, которые фоновое чтение передаёт главному потоку (под замком).
     private let lock = NSLock()
     private var incoming: [AnsiParser.Segment] = []
-    private var incomingExitCode: Int32?
     private var incomingEOF = false
     private var flushScheduled = false
     // Только для фонового чтения.
@@ -170,79 +159,73 @@ final class RunSession: ObservableObject, Identifiable, @unchecked Sendable {
         }
     }
 
-    /// Обёртка: UTF-8 и размер терминала, затем make, затем код завершения служебной последовательностью.
-    private static let wrapper = #"stty iutf8 2>/dev/null; stty cols "$1" rows "$2" 2>/dev/null; shift 2; make "$@"; s=$?; printf '\033]7770;%d\007' "$s"; exit "$s""#
+    /// Строк в терминале (высота окна для программ вроде `less` значения почти не имеет).
+    private static let terminalRows = 40
 
     private func launch(env: [String: String]) {
         guard state == .starting else { return }
         if stopRequested { finish(.stopped); return }
 
-        let p = Process()
-        p.executableURL = URL(fileURLWithPath: "/usr/bin/script")
-        let columns = max(40, Self.terminalColumns)
-        p.arguments = ["-q", "/dev/null", "/bin/sh", "-c", Self.wrapper, "sh", String(columns), "40",
-                       "-f", makefile.lastPathComponent] + request.makeArguments
-        p.currentDirectoryURL = makefile.deletingLastPathComponent()
-        p.environment = env
-
-        let output = Pipe(), input = Pipe()
-        p.standardOutput = output
-        p.standardError = output
-        p.standardInput = input
-        // Запись в закрытую трубу не должна убивать приложение сигналом SIGPIPE.
-        _ = fcntl(input.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
-
-        p.terminationHandler = { [weak self] proc in
-            let status = proc.terminationStatus
-            DispatchQueue.main.async { self?.processExited(status) }
-        }
-
+        let pty: PTYProcess
         do {
-            try p.run()
+            // `env` находит make по PATH из окружения пользователя.
+            pty = try PTYProcess(
+                executable: "/usr/bin/env",
+                arguments: ["env", "make", "-f", makefile.lastPathComponent] + request.makeArguments,
+                environment: env,
+                directory: makefile.deletingLastPathComponent().path,
+                columns: max(40, Self.terminalColumns), rows: Self.terminalRows)
         } catch {
             finish(.failed("Не удалось запустить make: \(error.localizedDescription)"))
             return
         }
 
-        output.fileHandleForReading.readabilityHandler = { [weak self] handle in
-            let data = handle.availableData
-            if data.isEmpty { handle.readabilityHandler = nil }
-            self?.received(data)
-        }
+        pty.start(queue: readQueue,
+                  onOutput: { [weak self] data in self?.received(data) },
+                  onOutputEnd: { [weak self] in self?.received(Data()) },
+                  onExit: { [weak self] code in DispatchQueue.main.async { self?.processExited(code) } })
 
-        process = p
-        stdinHandle = input.fileHandleForWriting
+        self.pty = pty
         state = .running
         processAlive = true
         Self.alive[id] = self
     }
 
-    /// Остановить как Ctrl+C; если не помогло — SIGTERM, затем SIGKILL.
+    /// Остановить как Ctrl+C; если не помогло — SIGTERM, затем SIGKILL всей группе процессов.
     /// Работает и для фоновых процессов, оставшихся после make.
     func stop() {
         guard state.isActive || processAlive else { return }
         stopRequested = true
-        guard let p = process else { return }   // ещё запускается: launch увидит stopRequested
-        if state.isActive { writeRaw(Data([0x03])) }
-        // Процесс захвачен сильной ссылкой: эскалация произойдёт, даже если запуск уже закрыт.
-        DispatchQueue.main.asyncAfter(deadline: .now() + (state.isActive ? 2 : 0)) {
-            guard p.isRunning else { return }
-            p.terminate()
+        guard let pty else { return }   // ещё запускается: launch увидит stopRequested
+        let wasActive = state.isActive
+        if wasActive { writeRaw(Data([0x03])) }
+        // pty захвачен сильной ссылкой: эскалация произойдёт, даже если запуск уже закрыт.
+        DispatchQueue.main.asyncAfter(deadline: .now() + (wasActive ? 2 : 0)) {
+            guard pty.isGroupAlive else { return }
+            pty.signalGroup(SIGTERM)
             DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
-                if p.isRunning { kill(p.processIdentifier, SIGKILL) }
+                if pty.isGroupAlive { pty.signalGroup(SIGKILL) }
             }
         }
     }
 
-    /// Немедленно завершить (при выходе из приложения): script закрывает терминал,
-    /// и процессы внутри получают SIGHUP.
+    /// Немедленно завершить (при выходе из приложения).
     func terminateNow() {
-        if let p = process, p.isRunning { p.terminate() }
+        guard let pty else { return }
+        pty.signalGroup(SIGHUP)
+        pty.signalGroup(SIGTERM)
+        pty.closeTerminal()
+    }
+
+    /// Новая ширина окна вывода: программы получают SIGWINCH.
+    func resize(columns: Int) {
+        guard state.isActive else { return }
+        pty?.resize(columns: max(40, columns), rows: Self.terminalRows)
     }
 
     /// Отправить строку ответа, как если бы её набрали в терминале.
     func sendLine(_ text: String) {
-        send(Data((text + "\n").utf8))
+        send(Data((text + "\r").utf8))
     }
 
     func sendInterrupt() {
@@ -254,12 +237,14 @@ final class RunSession: ObservableObject, Identifiable, @unchecked Sendable {
         guard state == .running else { return }
         if data.contains(0x03) { interruptSent = true }
         writeRaw(data)
+        // После ответа программа обычно включает эхо обратно, даже ничего не напечатав.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in self?.updatePasswordHint() }
     }
 
     private func writeRaw(_ data: Data) {
-        guard let h = stdinHandle else { return }
+        guard let pty else { return }
         // Пишем не на главном потоке: если команда не читает ввод, запись может ждать.
-        writeQueue.async { try? h.write(contentsOf: data) }
+        writeQueue.async { pty.write(data) }
     }
 
     // MARK: - Вывод (фон)
@@ -267,26 +252,20 @@ final class RunSession: ObservableObject, Identifiable, @unchecked Sendable {
     /// Вызывается из потока чтения: декодирует, разбирает и копит до ближайшей отрисовки.
     private func received(_ data: Data) {
         var segments: [AnsiParser.Segment] = []
-        var exitCode: Int32?
         if data.isEmpty {
             if !undecoded.isEmpty {
-                let parsed = ansi.feed(String(decoding: undecoded, as: UTF8.self))
-                segments = parsed.segments
-                exitCode = parsed.exitCode
+                segments = ansi.feed(String(decoding: undecoded, as: UTF8.self)).segments
                 undecoded = Data()
             }
         } else {
             undecoded.append(data)
             let (text, tail) = Self.splitUTF8(undecoded)
             undecoded = tail
-            let parsed = ansi.feed(text)
-            segments = parsed.segments
-            exitCode = parsed.exitCode
+            segments = ansi.feed(text).segments
         }
 
         lock.lock()
         incoming.append(contentsOf: segments)
-        if let exitCode { incomingExitCode = exitCode }
         if data.isEmpty { incomingEOF = true }
         let schedule = !flushScheduled
         flushScheduled = true
@@ -323,39 +302,25 @@ final class RunSession: ObservableObject, Identifiable, @unchecked Sendable {
         lock.lock()
         let segments = incoming
         incoming = []
-        let exitCode = incomingExitCode
-        incomingExitCode = nil
         let eof = incomingEOF
         flushScheduled = false
         lock.unlock()
 
         output.apply(segments)
         if !segments.isEmpty { updatePasswordHint() }
-        if let exitCode { markerStatus = exitCode }
         if eof { outputClosed = true }
         completeIfDone()
     }
 
-    private static let passwordRegex = try! NSRegularExpression(
-        pattern: #"(?i)(password|passphrase|passcode|парол|pin)[^\n]{0,40}[:?]\s*$"#)
-
+    /// Скрытый ввод видно по выключенному эхо терминала: так делают `read -s`, sudo, ssh, git.
     private func updatePasswordHint() {
-        guard state == .running else { return }
-        let line = output.lastLine
-        let ns = line as NSString
-        let looks = Self.passwordRegex.firstMatch(in: line, range: NSRange(location: 0, length: ns.length)) != nil
+        let looks = state == .running && (pty?.isEchoDisabled ?? false)
         if looks != looksLikePasswordPrompt { looksLikePasswordPrompt = looks }
     }
 
-    private func processExited(_ status: Int32) {
-        exitStatus = status
-        processAlive = false
-        Self.alive[id] = nil
-        let handle = stdinHandle
-        stdinHandle = nil
-        writeQueue.async { try? handle?.close() }
-        process = nil
-        // Если трубу держит фоновый процесс, не ждём её закрытия дольше секунды.
+    private func processExited(_ code: Int32) {
+        exitStatus = code
+        // Если терминал держит фоновый процесс, не ждём конца вывода дольше секунды.
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
             guard let self, self.state.isActive else { return }
             self.flushIncoming()
@@ -363,18 +328,38 @@ final class RunSession: ObservableObject, Identifiable, @unchecked Sendable {
             self.completeIfDone()
         }
         completeIfDone()
+        watchBackgroundProcesses()
+    }
+
+    /// После выхода make в группе могут остаться фоновые процессы (сервер с nohup и т.п.).
+    /// Пока они живы, запуск считается «живым»: панель предлагает их завершить.
+    private func watchBackgroundProcesses() {
+        guard let pty else { return }
+        if !pty.isGroupAlive {
+            backgroundEnded()
+            return
+        }
+        groupTimer?.invalidate()
+        groupTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] timer in
+            guard let self, let pty = self.pty else { timer.invalidate(); return }
+            if !pty.isGroupAlive {
+                timer.invalidate()
+                self.backgroundEnded()
+            }
+        }
+    }
+
+    private func backgroundEnded() {
+        groupTimer?.invalidate()
+        groupTimer = nil
+        processAlive = false
+        Self.alive[id] = nil
     }
 
     private func completeIfDone() {
-        guard state.isActive else { return }
-        if let code = markerStatus {
-            // make завершился сам; процесс script может ещё жить из-за фоновых задач.
-            finish(code != 0 && (stopRequested || interruptSent) ? .stopped : .finished(code))
-            return
-        }
-        guard outputClosed, let status = exitStatus else { return }
-        // Служебной последовательности нет: make убит сигналом (Ctrl+C, «Стоп»).
-        finish(stopRequested || interruptSent ? .stopped : .finished(status))
+        guard state.isActive, outputClosed, let code = exitStatus else { return }
+        // Ctrl+C или «Стоп»: make завершается с ошибкой (обычно 2 или 130) — это остановка, а не сбой.
+        finish(code != 0 && (stopRequested || interruptSent) ? .stopped : .finished(code))
     }
 
     private func finish(_ final: State) {
