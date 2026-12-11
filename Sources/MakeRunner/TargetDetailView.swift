@@ -65,6 +65,10 @@ struct TargetDetailView: View {
                 .textSelection(.enabled)
             if target.name == project.defaultGoal { Badge(L("по умолчанию"), color: .yellow) }
             if target.isPhony { Badge("phony", color: .blue) }
+            if target.unknownToMake {
+                Badge(L("неактивна"), color: .gray)
+                    .help(L("make сейчас не знает эту цель: её правило в ветке условия, которая не выполняется"))
+            }
             if let file = target.sourceFile { Badge(file, color: .purple) }
             Spacer()
             Button {

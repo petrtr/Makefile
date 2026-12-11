@@ -103,9 +103,34 @@ final class MakefileParserTests: XCTestCase {
     // MARK: A22 — зависимости и имена
 
     func testStaticPatternRuleDependencies() {
-        let p = parse("a.o b.o: %.o: %.c")
-        XCTAssertEqual(names(p), ["a.o", "b.o"])
-        XCTAssertEqual(p.targets[0].dependencies, ["%.c"])
+        let p = parse("a.o b.o: %.o: %.c common.h", "out/x.bin: out/%.bin: src/%.s")
+        XCTAssertEqual(names(p), ["a.o", "b.o", "out/x.bin"])
+        XCTAssertEqual(p.targets[0].dependencies, ["a.c", "common.h"])
+        XCTAssertEqual(p.targets[1].dependencies, ["b.c", "common.h"])
+        XCTAssertEqual(p.targets[2].dependencies, ["src/x.s"])
+    }
+
+    func testEscapedHashInValue() {
+        let p = parse("HASH = a\\#b # комментарий", "TAG := v1 ## Версия")
+        XCTAssertEqual(p.variables[0].value, "a#b")
+        XCTAssertNil(p.variables[0].description)
+        XCTAssertEqual(p.variables[1].value, "v1")
+        XCTAssertEqual(p.variables[1].description, "Версия")
+    }
+
+    /// Присваивание с табом внутри ifeq склеивается с продолжением, как в make.
+    func testTabIndentedContinuationOutsideRule() {
+        let p = parse(
+            "ifeq ($(OS),Darwin)",
+            "\tLDFLAGS += -framework AppKit \\",
+            "\t\t-framework Foundation",
+            "endif",
+            "all:",
+            "\techo $(LDFLAGS)"
+        )
+        XCTAssertEqual(p.variables.first?.name, "LDFLAGS")
+        XCTAssertEqual(p.variables.first?.value, "-framework AppKit -framework Foundation")
+        XCTAssertEqual(names(p), ["all"])
     }
 
     func testOrderOnlyPrerequisitesDropped() {

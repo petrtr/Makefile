@@ -54,6 +54,8 @@ final class MakefileProject: ObservableObject, Identifiable {
     /// Растёт при каждой перезагрузке: результаты устаревших запусков отбрасываются.
     private var generation = 0
     private var watcher: FileWatcher?
+    /// Наблюдение за подключёнными файлами (по полному пути): их цели тоже в списке.
+    private var includeWatchers: [String: FileWatcher] = [:]
 
     /// Избранное, последние параметры и история запусков этого файла (хранятся между запусками приложения).
     @Published private(set) var memory: ProjectMemory
@@ -86,6 +88,7 @@ final class MakefileProject: ObservableObject, Identifiable {
     func close() {
         watcher?.stop()
         watcher = nil
+        watchIncludes([])
         stopAll()
     }
 
@@ -257,7 +260,18 @@ final class MakefileProject: ObservableObject, Identifiable {
             let db = await MakeDatabase.load(makefile: url)
             guard generation == myGeneration else { return }
             dbError = db.error
-            merge(db, into: &parsed)
+            // Слияние читает include-файлы: не на главном потоке.
+            let dir = folder, mainFile = url, before = parsed
+            parsed = await Task.detached(priority: .userInitiated) {
+                var merged = before
+                DatabaseMerge.merge(db, into: &merged, folder: dir, mainFile: mainFile, readText: Self.readText)
+                return merged
+            }.value
+            guard generation == myGeneration else { return }
+            watchIncludes(db.entries.compactMap(\.sourceFile) + parsed.includes)
+        } else {
+            // Без make цели из include-файлов не показываются, и следить за ними незачем.
+            watchIncludes([])
         }
 
         targets = parsed.targets
@@ -271,41 +285,23 @@ final class MakefileProject: ObservableObject, Identifiable {
         evaluated = [:]
     }
 
-    /// Дополняет разбор текста тем, что знает make.
-    private func merge(_ db: MakeDatabase.Result, into parsed: inout ParsedMakefile) {
-        if let goal = db.defaultGoal { parsed.defaultGoal = goal }
-
-        var index: [String: Int] = [:]
-        for (i, t) in parsed.targets.enumerated() { index[t.name] = i }
-
-        var includeCache: [String: ParsedMakefile] = [:]
-        for entry in db.entries {
-            if let i = index[entry.name] {
-                // Цель уже есть: make точнее знает, phony ли она (`.PHONY: $(LIST)`).
-                if entry.isPhony { parsed.targets[i].isPhony = true }
-                continue
+    /// Следит за подключёнными файлами: их правка тоже перечитывает список целей.
+    /// Пути с `$(...)` пропускаются: make сообщает их уже вычисленными в `sourceFile` базы.
+    private func watchIncludes(_ paths: [String]) {
+        let main = url.standardizedFileURL.path
+        var wanted = Set<String>()
+        for path in paths where !path.contains("$") {
+            let full = URL(fileURLWithPath: path, relativeTo: folder).standardizedFileURL.path
+            if full != main && FileManager.default.fileExists(atPath: full) { wanted.insert(full) }
+        }
+        for (path, watcher) in includeWatchers where !wanted.contains(path) {
+            watcher.stop()
+            includeWatchers[path] = nil
+        }
+        for path in wanted where includeWatchers[path] == nil {
+            includeWatchers[path] = FileWatcher(url: URL(fileURLWithPath: path)) { [weak self] in
+                Task { @MainActor in await self?.reload() }
             }
-            let isFromInclude = entry.sourceFile.map { !isMainFile($0) } ?? false
-            // Остальное без явного признака — файлы и промежуточные цели, их не показываем.
-            guard isFromInclude || entry.isPhony else { continue }
-
-            var target = MakeTarget(
-                name: entry.name, dependencies: entry.dependencies, recipe: entry.recipe,
-                isPhony: entry.isPhony, line: entry.line, sourceFile: isFromInclude ? entry.sourceFile : nil)
-
-            // Описание и раздел берём из текста include-файла.
-            if isFromInclude, let file = entry.sourceFile {
-                if includeCache[file] == nil {
-                    let fileURL = URL(fileURLWithPath: file, relativeTo: folder)
-                    includeCache[file] = Self.readText(fileURL).map(MakefileParser.parse) ?? ParsedMakefile()
-                }
-                if let doc = includeCache[file]?.targets.first(where: { $0.name == entry.name }) {
-                    target.description = doc.description
-                    target.section = doc.section
-                }
-            }
-            index[entry.name] = parsed.targets.count
-            parsed.targets.append(target)
         }
     }
 
@@ -373,12 +369,6 @@ final class MakefileProject: ObservableObject, Identifiable {
         return parts.joined(separator: " ")
     }
 
-    private func isMainFile(_ path: String) -> Bool {
-        let candidate = URL(fileURLWithPath: path, relativeTo: folder).standardizedFileURL
-        return candidate.path == url.standardizedFileURL.path
-            || candidate.resolvingSymlinksInPath().path == url.resolvingSymlinksInPath().path
-    }
-
     nonisolated static func readText(_ url: URL) -> String? {
         (try? String(contentsOf: url, encoding: .utf8))
             ?? (try? String(contentsOf: url, encoding: .isoLatin1))
@@ -422,9 +412,15 @@ final class AppStore: ObservableObject {
         restoreOpenProjects()
     }
 
-    /// Открывает файлы, которые были открыты при прошлом выходе (пропавшие молча пропускает).
+    /// Открытые при прошлом выходе файлы на диске, который сейчас не подключён: сохраняются в списке,
+    /// чтобы открыться, когда диск снова будет на месте.
+    private var unavailableOpenPaths: [String] = []
+
+    /// Открывает файлы, которые были открыты при прошлом выходе. Пропавшие пропускает, но файлы
+    /// с отключённого диска (/Volumes/…) оставляет в списке.
     private func restoreOpenProjects() {
         let paths = UserDefaults.standard.stringArray(forKey: openKey) ?? []
+        unavailableOpenPaths = paths.filter { !FileManager.default.fileExists(atPath: $0) && Self.isOnUnmountedVolume($0) }
         for path in paths where FileManager.default.fileExists(atPath: path) {
             let url = URL(fileURLWithPath: path)
             guard !projects.contains(where: { $0.url == url }) else { continue }
@@ -436,9 +432,17 @@ final class AppStore: ObservableObject {
         selectedProjectID = projects.first { $0.url.path == selected }?.id ?? projects.last?.id
     }
 
+    /// Путь на внешнем диске, который сейчас не подключён.
+    private static func isOnUnmountedVolume(_ path: String) -> Bool {
+        let parts = URL(fileURLWithPath: path).standardizedFileURL.pathComponents
+        guard parts.count > 2, parts[1] == "Volumes" else { return false }
+        return !FileManager.default.fileExists(atPath: "/Volumes/" + parts[2])
+    }
+
     /// Запоминает открытые файлы и выбранный, чтобы открыть их при следующем запуске.
     private func saveOpenProjects() {
-        UserDefaults.standard.set(projects.map(\.url.path), forKey: openKey)
+        let open = projects.map(\.url.path)
+        UserDefaults.standard.set(open + unavailableOpenPaths.filter { !open.contains($0) }, forKey: openKey)
         UserDefaults.standard.set(selectedProject?.url.path, forKey: selectedKey)
     }
 

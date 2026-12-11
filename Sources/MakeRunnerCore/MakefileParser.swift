@@ -39,7 +39,11 @@ public enum MakefileParser {
         // Сколько условий, уже показанных в рецепте, ещё не закрыто: их else и endif идут в рецепт сразу.
         var recipeConditionalDepth = 0
 
-        for logical in joinContinuations(text) {
+        let logicalLines = joinContinuations(text)
+        var index = -1
+        while index + 1 < logicalLines.count {
+            index += 1
+            let logical = logicalLines[index]
             let lineNumber = logical.line
             var line = logical.text
 
@@ -55,8 +59,16 @@ public enum MakefileParser {
                     pendingComments = []
                     continue
                 }
-                // Таб вне правила (например, внутри ifeq) — обычная строка.
+                // Таб вне правила (например, внутри ifeq) — обычная строка. joinContinuations не знает,
+                // правило это или нет, и оставил её продолжения отдельными строками: склеиваем, как make.
                 line = String(line.drop(while: { $0 == "\t" }))
+                while line.hasSuffix("\\"), index + 1 < logicalLines.count, logicalLines[index + 1].isRecipe {
+                    index += 1
+                    var head = Substring(line.dropLast())
+                    while let last = head.last, last == " " || last == "\t" { head = head.dropLast() }
+                    let next = logicalLines[index].text.drop(while: { $0 == " " || $0 == "\t" })
+                    line = String(head) + " " + next
+                }
             }
 
             let trimmed = line.trimmingCharacters(in: .whitespaces)
@@ -189,9 +201,12 @@ public enum MakefileParser {
                 continue
             }
 
-            // Статическое шаблонное правило `a.o b.o: %.o: %.c` — зависимости после второго двоеточия.
+            // Статическое шаблонное правило `a.o b.o: %.o: %.c` — зависимости после второго двоеточия,
+            // `%` в них заменяется основой имени цели: у a.o зависимость a.c.
             var prereqs = depsPart
+            var targetPattern: String?
             if let second = topLevelColon(in: prereqs) {
+                targetPattern = prereqs[..<second].trimmingCharacters(in: .whitespaces)
                 prereqs = String(prereqs[prereqs.index(after: second)...])
             }
             // Зависимости только для порядка (`a: b | dir`) не показываем.
@@ -204,8 +219,10 @@ public enum MakefileParser {
                     targets[name] = MakeTarget(name: name, line: lineNumber, section: currentSection)
                     order.append(name)
                 }
-                for dep in deps where !(targets[name]?.dependencies.contains(dep) ?? true) {
-                    targets[name]?.dependencies.append(dep)
+                let stem = targetPattern.flatMap { patternStem($0, name) }
+                for raw in deps {
+                    let dep = stem.map { substituteStem(raw, $0) } ?? raw
+                    if !(targets[name]?.dependencies.contains(dep) ?? true) { targets[name]?.dependencies.append(dep) }
                 }
                 if targets[name]?.description == nil { targets[name]?.description = doc }
                 if let cmd = inlineRecipe, !cmd.isEmpty { targets[name]?.recipe.append(cmd) }
@@ -327,18 +344,46 @@ public enum MakefileParser {
     }
 
     /// Делит `deps ## описание` на две части. Обычный комментарий `# ...` отбрасывается.
+    /// `\#` — не комментарий, а знак `#` (как в make).
     private static func splitInlineDoc(_ s: String) -> (String, String?) {
-        if let r = s.range(of: "##") {
-            let before = String(s[..<r.lowerBound]).trimmingCharacters(in: .whitespaces)
-            let doc = String(s[r.upperBound...]).trimmingCharacters(in: .whitespaces)
-            return (before, doc.isEmpty ? nil : doc)
-        }
-        return (stripComment(s), nil)
+        guard let hash = firstUnescapedHash(s) else { return (unescapeHashes(s), nil) }
+        let before = unescapeHashes(String(s[..<hash]))
+        let next = s.index(after: hash)
+        guard next < s.endIndex, s[next] == "#" else { return (before, nil) }
+        let doc = String(s[s.index(after: next)...]).trimmingCharacters(in: .whitespaces)
+        return (before, doc.isEmpty ? nil : doc)
     }
 
     private static func stripComment(_ s: String) -> String {
-        let cut = s.firstIndex(of: "#").map { String(s[..<$0]) } ?? s
-        return cut.trimmingCharacters(in: .whitespaces)
+        splitInlineDoc(s).0
+    }
+
+    private static func firstUnescapedHash(_ s: String) -> String.Index? {
+        var escaped = false
+        for i in s.indices {
+            let c = s[i]
+            if c == "#" && !escaped { return i }
+            escaped = c == "\\" && !escaped
+        }
+        return nil
+    }
+
+    private static func unescapeHashes(_ s: String) -> String {
+        s.replacingOccurrences(of: "\\#", with: "#").trimmingCharacters(in: .whitespaces)
+    }
+
+    /// Основа имени цели по шаблону: для шаблона `%.o` и цели `a.o` — `a`. nil — цель не подходит.
+    private static func patternStem(_ pattern: String, _ name: String) -> String? {
+        guard let percent = pattern.firstIndex(of: "%") else { return nil }
+        let prefix = pattern[..<percent], suffix = pattern[pattern.index(after: percent)...]
+        guard name.count >= prefix.count + suffix.count, name.hasPrefix(prefix), name.hasSuffix(suffix) else { return nil }
+        return String(name.dropFirst(prefix.count).dropLast(suffix.count))
+    }
+
+    /// Подставляет основу вместо первого `%` (остальные make не трогает).
+    private static func substituteStem(_ prerequisite: String, _ stem: String) -> String {
+        guard let percent = prerequisite.firstIndex(of: "%") else { return prerequisite }
+        return prerequisite.replacingCharacters(in: percent...percent, with: stem)
     }
 
     private static func splitWords(_ s: String) -> [String] {
