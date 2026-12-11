@@ -142,6 +142,43 @@ final class RunRequestTests: XCTestCase {
         XCTAssertNil(m.confirmation["deploy"])
     }
 
+    func testSecretVariableNames() {
+        for name in ["TOKEN", "GITHUB_TOKEN", "db-password", "AWS_SECRET_ACCESS_KEY", "api.key", "NPM_AUTH", "Passwd"] {
+            XCTAssertTrue(RunRequest.isSecretVariable(name), name)
+        }
+        for name in ["PORT", "TOKENIZER", "KEYBOARD", "MONKEY", "PWD", "CC"] {
+            XCTAssertFalse(RunRequest.isSecretVariable(name), name)
+        }
+    }
+
+    /// Значения секретов не попадают в историю; повтор берёт их из текущих параметров.
+    func testHistoryRedactsSecrets() throws {
+        let request = RunRequest(targets: ["deploy"], variables: [
+            VariableOverride(name: "ENV", value: "prod"),
+            VariableOverride(name: "API_TOKEN", value: "s3cr3t"),
+            VariableOverride(name: "DB_PASSWORD", value: "p4ss"),
+        ])
+        let entry = RunHistoryEntry(request: request, startedAt: Date(), duration: 1, outcome: .succeeded)
+        let json = String(decoding: try JSONEncoder().encode(entry), as: UTF8.self)
+        XCTAssertFalse(json.contains("s3cr3t"))
+        XCTAssertFalse(json.contains("p4ss"))
+        XCTAssertEqual(entry.redactedVariables, ["API_TOKEN", "DB_PASSWORD"])
+        XCTAssertEqual(entry.displayCommand, "make ENV=prod 'API_TOKEN=•••' 'DB_PASSWORD=•••' deploy")
+
+        var current = RunRequest(target: "deploy")
+        current.setValue("new-token", for: "API_TOKEN")
+        XCTAssertEqual(entry.repeatRequest(current: current).makeArguments, ["ENV=prod", "API_TOKEN=new-token", "deploy"])
+    }
+
+    func testHistoryWithoutSecretsIsUnchanged() {
+        let request = RunRequest(targets: ["serve"], variables: [VariableOverride(name: "PORT", value: "1")])
+        let entry = RunHistoryEntry(request: request, startedAt: Date(), duration: 1, outcome: .succeeded)
+        XCTAssertNil(entry.redactedVariables)
+        XCTAssertEqual(entry.request, request)
+        XCTAssertEqual(entry.repeatRequest(current: RunRequest(target: "serve")), request)
+        XCTAssertEqual(entry.displayCommand, request.displayCommand)
+    }
+
     func testOldMemoryWithoutNewFieldsDecodes() throws {
         let json = #"{"favorites":["all"],"lastRequests":{},"history":[]}"#
         let m = try JSONDecoder().decode(ProjectMemory.self, from: Data(json.utf8))

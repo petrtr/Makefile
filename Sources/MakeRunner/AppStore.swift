@@ -318,6 +318,28 @@ final class MakefileProject: ObservableObject, Identifiable {
         }
     }
 
+    /// «Показать команды»: make -n читает Makefile (выполняет `$(shell …)`), поэтому для недоверенного
+    /// файла сначала спрашиваем — как для `make -p` и «Вычислить».
+    func requestDryRun(_ target: String) {
+        guard !isTrusted else {
+            Task { await dryRun(target) }
+            return
+        }
+        let alert = NSAlert()
+        alert.messageText = L("Доверять этому Makefile?")
+        alert.informativeText = L("Чтобы показать команды, make прочитает «%@» целиком и выполнит вызовы $(shell …) в нём. После этого make будет читать файл и для списка целей из подключённых файлов. Отозвать доверие можно в настройках.", url.lastPathComponent)
+        alert.addButton(withTitle: L("Доверять и показать"))
+        alert.addButton(withTitle: L("Отмена"))
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        AppStore.shared.trust(url)
+        isTrusted = true
+        // Сначала перечитать (перечитывание сбрасывает показанные прогоны), потом прогон.
+        Task {
+            await reload()
+            await dryRun(target)
+        }
+    }
+
     /// `make -n` с параметрами запуска цели: показывает команды, не выполняя их.
     /// Внимание: make при этом читает Makefile (`$(shell ...)`, пересборка include)
     /// и выполняет строки с `$(MAKE)` или `+`.
@@ -391,7 +413,9 @@ final class AppStore: ObservableObject {
     @Published private(set) var recent: [URL] = []
 
     private let recentKey = "recentMakefiles"
-    private let trustedKey = "trustedMakefiles"
+    private static let trustedKey = "trustedMakefiles"
+    /// Makefile, которым пользователь доверился: make может читать их сам (`make -p`, «Вычислить», `make -n`).
+    @Published private(set) var trustedPaths: [String] = []
     /// Порядок, в котором их ищет GNU make.
     private static let makefileNames = ["GNUmakefile", "makefile", "Makefile"]
 
@@ -406,6 +430,7 @@ final class AppStore: ObservableObject {
 
     init() {
         RunSession.activityChanged = { RunNotifier.updateDockBadge() }
+        trustedPaths = UserDefaults.standard.stringArray(forKey: Self.trustedKey) ?? []
         let paths = UserDefaults.standard.stringArray(forKey: recentKey) ?? []
         recent = paths.map { URL(fileURLWithPath: $0) }
             .filter { FileManager.default.fileExists(atPath: $0.path) }
@@ -449,18 +474,26 @@ final class AppStore: ObservableObject {
     // MARK: - Доверие
 
     func isTrusted(_ url: URL) -> Bool {
-        (UserDefaults.standard.stringArray(forKey: trustedKey) ?? []).contains(url.path)
+        trustedPaths.contains(url.path)
     }
 
     func trust(_ url: URL) {
-        var list = UserDefaults.standard.stringArray(forKey: trustedKey) ?? []
-        if !list.contains(url.path) { list.append(url.path) }
-        UserDefaults.standard.set(list, forKey: trustedKey)
+        guard !trustedPaths.contains(url.path) else { return }
+        trustedPaths.append(url.path)
+        UserDefaults.standard.set(trustedPaths, forKey: Self.trustedKey)
+    }
+
+    /// Отзывает доверие к одному файлу; если он открыт, make для него больше не запускается.
+    func untrust(_ path: String) {
+        trustedPaths.removeAll { $0 == path }
+        UserDefaults.standard.set(trustedPaths, forKey: Self.trustedKey)
+        projects.filter { $0.url.path == path }.forEach { $0.revokeTrust() }
     }
 
     /// Забывает все доверенные файлы, в том числе у открытых: make -p для них больше не запускается.
     func resetTrust() {
-        UserDefaults.standard.removeObject(forKey: trustedKey)
+        trustedPaths = []
+        UserDefaults.standard.removeObject(forKey: Self.trustedKey)
         projects.forEach { $0.revokeTrust() }
     }
 
@@ -592,7 +625,8 @@ final class FileWatcher {
 
     private func start() {
         guard !stopped else { return }
-        let fd = open(url.path, O_EVTONLY)
+        // O_CLOEXEC: дескриптор наблюдения не должен доставаться запускаемым командам.
+        let fd = open(url.path, O_EVTONLY | O_CLOEXEC)
         guard fd >= 0 else {
             // Файл временно отсутствует (сохранение заменой) — попробуем ещё раз.
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.start() }

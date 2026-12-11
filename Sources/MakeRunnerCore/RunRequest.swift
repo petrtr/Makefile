@@ -101,6 +101,17 @@ public struct RunRequest: Codable, Hashable {
     /// Те же цели без переменных и флагов.
     public var withoutOptions: RunRequest { RunRequest(targets: targets) }
 
+    /// Похоже ли имя на секрет: TOKEN, PASSWORD, SECRET, KEY и т.п. как слово имени
+    /// (`GITHUB_TOKEN`, `db-password`, `AWS_SECRET_ACCESS_KEY`). Их значения не пишутся в историю.
+    public static func isSecretVariable(_ name: String) -> Bool {
+        let words = name.uppercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber })
+        return words.contains { secretWords.contains(String($0)) }
+    }
+
+    private static let secretWords: Set<String> = [
+        "TOKEN", "PASSWORD", "PASSWD", "PASS", "SECRET", "KEY", "APIKEY", "CREDENTIAL", "CREDENTIALS", "AUTH",
+    ]
+
     /// Имя переменной, которое make поймёт в `NAME=value` из командной строки.
     /// make разрешает в именах почти всё (`image-tag`, `app.name`, `ПОРТ`), поэтому отсекаем только то,
     /// что меняет смысл аргумента: начальный `-` (флаг), пробелы, `=`, `:`, `#`, `$`, скобки,
@@ -138,17 +149,52 @@ public struct RunHistoryEntry: Codable, Hashable, Identifiable {
     }
 
     public var id: UUID
+    /// Что запускалось; значения секретных переменных (см. `RunRequest.isSecretVariable`) пустые.
     public var request: RunRequest
     public var startedAt: Date
     public var duration: TimeInterval
     public var outcome: Outcome
+    /// Переменные, значения которых не сохранены. nil в записях старых версий.
+    public var redactedVariables: [String]?
 
+    /// Значения секретных переменных в запись не попадают: история хранится открытым текстом.
     public init(id: UUID = UUID(), request: RunRequest, startedAt: Date, duration: TimeInterval, outcome: Outcome) {
         self.id = id
-        self.request = request
+        var stored = request
+        var redacted: [String] = []
+        for i in stored.variables.indices where RunRequest.isSecretVariable(stored.variables[i].name)
+            && !stored.variables[i].value.isEmpty {
+            stored.variables[i].value = ""
+            if !redacted.contains(stored.variables[i].name) { redacted.append(stored.variables[i].name) }
+        }
+        self.request = stored
         self.startedAt = startedAt
         self.duration = duration
         self.outcome = outcome
+        self.redactedVariables = redacted.isEmpty ? nil : redacted
+    }
+
+    public var hasRedactedVariables: Bool { !(redactedVariables ?? []).isEmpty }
+
+    /// Команда для показа: вместо несохранённых значений — «•••».
+    public var displayCommand: String {
+        var shown = request
+        for i in shown.variables.indices where redactedVariables?.contains(shown.variables[i].name) == true {
+            shown.variables[i].value = "•••"
+        }
+        return shown.displayCommand
+    }
+
+    /// Запрос для повторного запуска: несохранённые значения берутся из текущих параметров цели,
+    /// а переменные, которых там нет, не передаются.
+    public func repeatRequest(current: RunRequest) -> RunRequest {
+        guard let redacted = redactedVariables, !redacted.isEmpty else { return request }
+        var result = request
+        result.variables = result.variables.compactMap { v in
+            guard redacted.contains(v.name) else { return v }
+            return current.value(for: v.name).map { VariableOverride(name: v.name, value: $0) }
+        }
+        return result
     }
 }
 

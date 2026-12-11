@@ -324,7 +324,7 @@ struct RunHistoryView: View {
             ForEach(shown) { entry in
                 HStack(spacing: 8) {
                     outcomeIcon(entry.outcome)
-                    Text(entry.request.displayCommand)
+                    Text(entry.displayCommand)
                         .font(.system(.body, design: .monospaced))
                         .lineLimit(1)
                         .truncationMode(.middle)
@@ -340,13 +340,15 @@ struct RunHistoryView: View {
                         .foregroundStyle(.secondary)
                         .frame(minWidth: 36, alignment: .trailing)
                     Button {
-                        project.run(entry.request, focusInput: true)
+                        // Секретные значения в истории не хранятся: берём текущие из параметров цели.
+                        let request = entry.repeatRequest(current: project.parameters(for: entry.request.primaryTarget))
+                        project.run(request, focusInput: true)
                     } label: {
                         Label(L("Повторить"), systemImage: "arrow.clockwise")
                             .labelStyle(.iconOnly)
                     }
                     .buttonStyle(.borderless)
-                    .help(L("Запустить снова: %@", entry.request.displayCommand))
+                    .help(L("Запустить снова: %@", entry.displayCommand))
                 }
                 .accessibilityElement(children: .combine)
             }
@@ -386,7 +388,7 @@ struct TrustBanner: View {
         VStack(alignment: .leading, spacing: 6) {
             Label(L("Часть целей может быть в подключённых файлах"), systemImage: "questionmark.folder")
                 .font(.headline)
-            Text(L("Чтобы их показать, нужно, чтобы make прочитал Makefile. При этом выполняются команды $(shell …) и правила, пересобирающие подключаемые файлы. Разрешайте это только для Makefile, которому доверяете."))
+            Text(L("Чтобы их показать, нужно, чтобы make прочитал Makefile. При этом выполняются команды $(shell …) и правила, пересобирающие подключаемые файлы. Разрешайте это только для Makefile, которому доверяете. Доверие запоминается для этого пути: если файл потом изменится (git pull, другая ветка), make прочитает уже новую версию. Отозвать доверие можно в настройках."))
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
