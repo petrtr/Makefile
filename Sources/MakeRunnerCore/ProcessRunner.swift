@@ -1,10 +1,10 @@
 import Foundation
 
-struct ProcessResult {
-    var status: Int32
-    var stdout: String
-    var stderr: String
-    var timedOut = false
+public struct ProcessResult {
+    public var status: Int32
+    public var stdout: String
+    public var stderr: String
+    public var timedOut = false
 }
 
 /// Буфер, в который пишут обработчики чтения из разных потоков.
@@ -28,7 +28,7 @@ private final class LockedData: @unchecked Sendable {
 /// сначала из интерактивной login-оболочки (там читаются и .zprofile, и .zshrc: nvm, pyenv,
 /// JAVA_HOME…), а если она не ответила за несколько секунд — хотя бы PATH из login-оболочки.
 /// Вычисляется один раз, всегда вне главного потока.
-enum ShellEnvironment {
+public enum ShellEnvironment {
     /// Переменные, которые нельзя передавать в make: они меняют его поведение
     /// (например, MAKEFLAGS=-n от родительского make превращает запуск в пробный прогон).
     private static let dropped: Set<String> = [
@@ -36,7 +36,7 @@ enum ShellEnvironment {
         "PWD", "OLDPWD", "SHLVL", "_", "TERM_SESSION_ID",
     ]
 
-    static let environment: [String: String] = {
+    public static let environment: [String: String] = {
         var env = ProcessInfo.processInfo.environment
         let shell = env["SHELL"] ?? "/bin/zsh"
 
@@ -100,7 +100,7 @@ enum ShellEnvironment {
     }
 }
 
-extension ShellEnvironment {
+public extension ShellEnvironment {
     /// Локаль пользователя в UTF-8, если такая есть в системе, иначе en_US.UTF-8.
     static func utf8Locale() -> String {
         let id = Locale.current.identifier.components(separatedBy: "@")[0]
@@ -114,10 +114,10 @@ extension ShellEnvironment {
     }
 }
 
-enum ProcessRunner {
+public enum ProcessRunner {
 
     /// Запуск с ожиданием результата. Блокирует текущий поток: не вызывать на главном.
-    static func runSync(executable: String, arguments: [String], directory: URL?,
+    public static func runSync(executable: String, arguments: [String], directory: URL?,
                         environment: [String: String]? = nil, timeout: TimeInterval) throws -> ProcessResult {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: executable)
@@ -175,7 +175,7 @@ enum ProcessRunner {
     }
 
     /// Асинхронная обёртка: ждёт на отдельной очереди, не занимая пул потоков Swift Concurrency.
-    static func run(executable: String, arguments: [String], directory: URL?,
+    public static func run(executable: String, arguments: [String], directory: URL?,
                     timeout: TimeInterval) async throws -> ProcessResult {
         try await withCheckedThrowingContinuation { continuation in
             DispatchQueue.global(qos: .userInitiated).async {
@@ -191,7 +191,7 @@ enum ProcessRunner {
     }
 
     /// `make -f <file> <args>` в папке Makefile.
-    static func make(_ arguments: [String], makefile: URL, timeout: TimeInterval = 10) async throws -> ProcessResult {
+    public static func make(_ arguments: [String], makefile: URL, timeout: TimeInterval = 10) async throws -> ProcessResult {
         try await run(
             executable: "/usr/bin/env",
             arguments: ["make", "-f", makefile.lastPathComponent] + arguments,

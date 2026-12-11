@@ -1,4 +1,5 @@
 import AppKit
+import MakeRunnerCore
 import SwiftUI
 
 /// Окно одного Makefile: список целей слева, подробности справа.

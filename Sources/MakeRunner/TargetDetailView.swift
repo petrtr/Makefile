@@ -1,4 +1,5 @@
 import AppKit
+import MakeRunnerCore
 import SwiftUI
 
 /// Подробности цели: описание, зависимости, переменные, рецепт и пробный прогон.

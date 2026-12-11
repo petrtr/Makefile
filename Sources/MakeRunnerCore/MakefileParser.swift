@@ -3,7 +3,7 @@ import Foundation
 /// Разбор текста Makefile: цели, описания, рецепты и переменные.
 /// Это эвристика: она понимает обычные Makefile, но не вычисляет make-функции.
 /// Цели из include-файлов добавляет `MakeDatabase`.
-enum MakefileParser {
+public enum MakefileParser {
 
     private static let variableRegex = try! NSRegularExpression(
         pattern: #"^(?:(?:export|override|private)\s+)*([A-Za-z_][A-Za-z0-9_.\-]*)\s*(\?=|::=|:=|\+=|!=|=)\s*(.*)$"#)
@@ -19,7 +19,7 @@ enum MakefileParser {
     private static let includeWords: Set<String> = ["include", "-include", "sinclude"]
     private static let otherDirectives: Set<String> = ["vpath", "unexport", "undefine"]
 
-    static func parse(_ text: String) -> ParsedMakefile {
+    public static func parse(_ text: String) -> ParsedMakefile {
         var result = ParsedMakefile()
         var order: [String] = []                 // порядок целей в файле
         var targets: [String: MakeTarget] = [:]
@@ -215,15 +215,15 @@ enum MakefileParser {
 
     // MARK: - Помощники
 
-    struct LogicalLine {
-        let line: Int
-        let text: String
-        let isRecipe: Bool
+    public struct LogicalLine {
+        public let line: Int
+        public let text: String
+        public let isRecipe: Bool
     }
 
     /// Склеивает строки с `\` в конце. Строки рецепта (начинаются с таба) не склеиваются:
     /// каждая физическая строка рецепта, включая продолжения, остаётся отдельной.
-    static func joinContinuations(_ text: String) -> [LogicalLine] {
+    public static func joinContinuations(_ text: String) -> [LogicalLine] {
         var out: [LogicalLine] = []
         var buffer = ""
         var start = 0
@@ -247,7 +247,10 @@ enum MakefileParser {
             }
             let piece = buffer.isEmpty ? line : String(line.drop(while: { $0 == " " || $0 == "\t" }))
             if line.hasSuffix("\\") {
-                buffer += String(piece.dropLast()) + " "
+                // Как в make: `\` с переводом строки и пробелы вокруг превращаются в один пробел.
+                var head = Substring(piece.dropLast())
+                while let last = head.last, last == " " || last == "\t" { head = head.dropLast() }
+                buffer += String(head) + " "
             } else {
                 out.append(LogicalLine(line: start, text: buffer + piece, isRecipe: false))
                 buffer = ""
@@ -264,7 +267,7 @@ enum MakefileParser {
     }
 
     /// Первое двоеточие вне `$(...)`/`${...}`, не являющееся частью `:=`/`::=`, и не в комментарии.
-    static func topLevelColon(in s: String) -> String.Index? {
+    public static func topLevelColon(in s: String) -> String.Index? {
         var depth = 0
         var i = s.startIndex
         while i < s.endIndex {
@@ -341,7 +344,7 @@ enum MakefileParser {
 
     /// Скрываем служебные (`.PHONY`), суффиксные (`.c.o`), шаблонные (`%.o`), вычисляемые (`$(X)`)
     /// и мусорные имена. Обычные цели с точкой (`.venv`) показываем.
-    static func isUserTarget(_ name: String) -> Bool {
+    public static func isUserTarget(_ name: String) -> Bool {
         !name.isEmpty && !isSpecialOrSuffixRule(name) && !name.hasPrefix("-") && name != "&"
             && !name.contains("%") && !name.contains("$") && !name.contains("(") && !name.contains(")")
     }
@@ -360,7 +363,7 @@ enum MakefileParser {
     ]
 
     /// Служебная цель make (`.PHONY`, `.SILENT`…) или суффиксное правило (`.c.o`, `.c`).
-    static func isSpecialOrSuffixRule(_ name: String) -> Bool {
+    public static func isSpecialOrSuffixRule(_ name: String) -> Bool {
         if specialTargets.contains(name) { return true }
         guard name.hasPrefix("."), !name.contains("/") else { return false }
         let rest = name.dropFirst()
@@ -381,7 +384,7 @@ enum MakefileParser {
     private static let referenceRegex = try! NSRegularExpression(pattern: #"\$[({]([A-Za-z_][A-Za-z0-9_]*)[)}]"#)
 
     /// Имена переменных, упомянутых в тексте как `$(NAME)` или `${NAME}`.
-    static func referencedVariables(in lines: [String]) -> [String] {
+    public static func referencedVariables(in lines: [String]) -> [String] {
         var seen: [String] = []
         for line in lines {
             let ns = line as NSString

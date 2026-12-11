@@ -11,8 +11,30 @@ permissions:
   contents: read
 
 jobs:
-  build:
-    name: macOS (${{ matrix.arch }})
+  # Тесты и проверка сборки — на одной архитектуре: результат от неё не зависит.
+  # Intel-раннеры обычно свободнее, чем arm64, поэтому pull request не ждёт очереди.
+  test:
+    name: Tests and build check
+    runs-on: macos-26-intel
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Run tests
+        run: swift test
+
+      - name: Build and verify app
+        run: |
+          make app
+          codesign --verify --deep --strict build/MakeRunner.app
+
+  # Готовые приложения под обе архитектуры — только для main и ручного запуска.
+  package:
+    name: Package (${{ matrix.arch }})
+    if: github.event_name != 'pull_request'
+    needs: test
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
     strategy:

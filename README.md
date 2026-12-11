@@ -47,6 +47,12 @@ make app SIGN_ID="Developer ID Application: …"   # подписать свои
 
 Для разработки можно открыть `Package.swift` в Xcode.
 
+Код разделён на два модуля:
+- `MakeRunnerCore` — разбор Makefile, вывода `make -p` и цветного вывода терминала, запуск процессов;
+- `MakeRunner` — само приложение (окна, запуски, настройки).
+
+Тесты модуля `MakeRunnerCore` запускаются командой `swift test`; на GitHub они идут при каждом push и pull request.
+
 ### Сборки на GitHub
 
 [GitHub Actions](https://github.com/petrtr/Makefile/actions) запускает `make app` при каждом push в
