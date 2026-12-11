@@ -9,6 +9,13 @@ struct ProjectView: View {
     static let overviewTag = MakefileProject.overviewTag
 
     private var selection: String? { project.selection }
+
+    /// Высота панели вывода; запоминается между запусками приложения.
+    @AppStorage("consoleHeight") private var consoleHeight: Double = 280
+
+    private func clampedConsoleHeight(total: CGFloat) -> CGFloat {
+        min(max(CGFloat(consoleHeight), SplitHandle.minConsole), max(SplitHandle.minConsole, total - SplitHandle.minDetail))
+    }
     private var search: String { project.search }
 
     private var filtered: [MakeTarget] {
@@ -24,19 +31,22 @@ struct ProjectView: View {
             sidebar
                 .navigationSplitViewColumnWidth(min: 220, ideal: 290, max: 420)
         } detail: {
-            VSplitView {
-                Group {
-                    if let name = selection, name != Self.overviewTag, let target = project.target(named: name) {
-                        TargetDetailView(project: project, target: target) { project.selection = $0 }
-                    } else {
-                        ProjectOverview(project: project)
+            GeometryReader { geometry in
+                VStack(spacing: 0) {
+                    Group {
+                        if let name = selection, name != Self.overviewTag, let target = project.target(named: name) {
+                            TargetDetailView(project: project, target: target) { project.selection = $0 }
+                        } else {
+                            ProjectOverview(project: project)
+                        }
                     }
-                }
-                .frame(minHeight: 160)
+                    .frame(maxHeight: .infinity)
 
-                if let run = project.activeRun {
-                    RunConsoleView(project: project, session: run)
-                        .frame(minHeight: 140, idealHeight: 280)
+                    if let run = project.activeRun {
+                        SplitHandle(height: $consoleHeight, total: geometry.size.height)
+                        RunConsoleView(project: project, session: run)
+                            .frame(height: clampedConsoleHeight(total: geometry.size.height))
+                    }
                 }
             }
         }
@@ -143,18 +153,10 @@ struct ProjectView: View {
                 }
             }
         } primaryAction: { names in
-            let targets = names.filter { $0 != Self.overviewTag }.sorted()
-            guard !targets.isEmpty else { return }
             // Двойной клик запускает сразу. Enter легко нажать случайно — спрашиваем.
-            if NSApp.currentEvent?.type == .keyDown {
-                let alert = NSAlert()
-                alert.messageText = "Запустить make \(targets.joined(separator: " "))?"
-                alert.informativeText = "Enter в списке целей запускает выбранную цель."
-                alert.addButton(withTitle: "Запустить")
-                alert.addButton(withTitle: "Отмена")
-                guard alert.runModal() == .alertFirstButtonReturn else { return }
-            }
-            targets.forEach { project.run($0, focusInput: true) }
+            let viaKeyboard = NSApp.currentEvent?.type == .keyDown
+            names.filter { $0 != Self.overviewTag }.sorted()
+                .forEach { project.run($0, focusInput: true, askFirst: viaKeyboard) }
         }
         .overlay {
             if project.isLoading && project.targets.isEmpty {
@@ -392,6 +394,47 @@ enum Plural {
         if n10 == 1 && n100 != 11 { return one }
         if (2...4).contains(n10) && !(12...14).contains(n100) { return few }
         return many
+    }
+}
+
+/// Разделитель между карточкой и панелью вывода: тянется мышью, высота панели сохраняется.
+struct SplitHandle: View {
+    @Binding var height: Double
+    let total: CGFloat
+    static let minConsole: CGFloat = 120
+    static let minDetail: CGFloat = 140
+
+    @State private var startHeight: Double?
+
+    var body: some View {
+        Rectangle()
+            .fill(Color(nsColor: .separatorColor))
+            .frame(height: 1)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 3)
+            .contentShape(Rectangle())
+            .onHover { inside in
+                if inside { NSCursor.resizeUpDown.push() } else { NSCursor.pop() }
+            }
+            .gesture(
+                DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                    .onChanged { value in
+                        let start = startHeight ?? height
+                        startHeight = start
+                        let proposed = start - Double(value.translation.height)
+                        height = min(max(proposed, Double(Self.minConsole)), Double(max(Self.minConsole, total - Self.minDetail)))
+                    }
+                    .onEnded { _ in startHeight = nil }
+            )
+            .accessibilityElement()
+            .accessibilityLabel("Разделитель панели вывода")
+            .accessibilityAdjustableAction { direction in
+                switch direction {
+                case .increment: height += 40
+                case .decrement: height = max(Double(Self.minConsole), height - 40)
+                @unknown default: break
+                }
+            }
     }
 }
 

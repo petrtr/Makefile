@@ -277,7 +277,6 @@ private struct RunButton: View {
             Label("Запустить", systemImage: "play.fill")
         }
         .buttonStyle(.borderedProminent)
-        .keyboardShortcut(.return, modifiers: .command)
         .help("Запустить \(project.parameters(for: target).displayCommand) (⌘↩)")
     }
 
@@ -303,7 +302,6 @@ private struct RunButton: View {
                     Label("Запустить", systemImage: "play.fill")
                 }
                 .buttonStyle(.borderedProminent)
-                .keyboardShortcut(.return, modifiers: .command)
                 .help("Запустить \(project.parameters(for: target).displayCommand) (⌘↩)")
             }
         }
@@ -437,6 +435,10 @@ struct RunParametersView: View {
                         .help("Запускать без переменных и флагов")
                 }
             }
+            Toggle("Спрашивать подтверждение перед запуском", isOn: Binding(
+                get: { project.needsConfirmation(target) },
+                set: { project.setNeedsConfirmation($0, for: target) }))
+                .help("Для целей вроде deploy и release включено по умолчанию")
             Text("Параметры запоминаются для этой цели и действуют при каждом её запуске, в том числе двойным щелчком в списке.")
                 .font(.caption)
                 .foregroundStyle(.secondary)

@@ -93,16 +93,27 @@ final class MakefileProject: ObservableObject, Identifiable {
     }
 
     /// Запускает цель с её последними параметрами. Если она уже идёт, просто показывает её вывод.
-    /// `focusInput` — поставить фокус в поле ответа (явный запуск кнопкой).
-    func run(_ target: String, focusInput: Bool = false) {
-        run(memory.request(for: target), focusInput: focusInput)
+    /// `focusInput` — поставить фокус в поле ответа (явный запуск кнопкой);
+    /// `askFirst` — спросить подтверждение, даже если для цели оно не включено.
+    func run(_ target: String, focusInput: Bool = false, askFirst: Bool = false) {
+        run(memory.request(for: target), focusInput: focusInput, askFirst: askFirst)
     }
 
     /// Запускает цели с переменными и флагами из запроса.
-    func run(_ request: RunRequest, focusInput: Bool = false) {
+    func run(_ request: RunRequest, focusInput: Bool = false, askFirst: Bool = false) {
         if let current = latestRun(for: request.primaryTarget), current.state.isActive {
             activeRunID = current.id
             return
+        }
+        if askFirst || request.targets.contains(where: memory.needsConfirmation) {
+            let alert = NSAlert()
+            alert.messageText = "Запустить \(request.displayCommand)?"
+            alert.informativeText = request.targets.contains(where: memory.needsConfirmation)
+                ? "Для этой цели включено подтверждение перед запуском. Его можно выключить в параметрах запуска цели."
+                : "Enter в списке целей запускает выбранную цель."
+            alert.addButton(withTitle: "Запустить")
+            alert.addButton(withTitle: "Отмена")
+            guard alert.runModal() == .alertFirstButtonReturn else { return }
         }
         let session = RunSession(request: request, makefile: url)
         session.focusInputOnStart = focusInput
@@ -117,6 +128,7 @@ final class MakefileProject: ObservableObject, Identifiable {
         }
         activeRunID = session.id
         session.start()
+        RunNotifier.updateDockBadge()
     }
 
     private func recordHistory(_ run: RunSession) {
@@ -129,6 +141,8 @@ final class MakefileProject: ObservableObject, Identifiable {
         case .starting, .running: return
         }
         let duration = (run.endedAt ?? Date()).timeIntervalSince(run.startedAt)
+        RunNotifier.runFinished(run, duration: duration, project: displayName)
+        RunNotifier.updateDockBadge()
         updateMemory {
             $0.record(RunHistoryEntry(request: run.request, startedAt: run.startedAt,
                                       duration: duration, outcome: outcome))
@@ -147,6 +161,12 @@ final class MakefileProject: ObservableObject, Identifiable {
     }
 
     func isFavorite(_ target: String) -> Bool { memory.isFavorite(target) }
+
+    func needsConfirmation(_ target: String) -> Bool { memory.needsConfirmation(target) }
+
+    func setNeedsConfirmation(_ value: Bool, for target: String) {
+        updateMemory { $0.setNeedsConfirmation(value, for: target) }
+    }
 
     func toggleFavorite(_ target: String) {
         updateMemory { $0.toggleFavorite(target) }
@@ -330,7 +350,9 @@ final class AppStore: ObservableObject {
     static let shared = AppStore()
 
     @Published private(set) var projects: [MakefileProject] = []
-    @Published var selectedProjectID: URL?
+    @Published var selectedProjectID: URL? {
+        didSet { saveOpenProjects() }
+    }
     @Published private(set) var recent: [URL] = []
 
     private let recentKey = "recentMakefiles"
@@ -344,10 +366,34 @@ final class AppStore: ObservableObject {
 
     var hasActiveRuns: Bool { !RunSession.alive.isEmpty }
 
+    private let openKey = "openMakefiles"
+    private let selectedKey = "selectedMakefile"
+
     init() {
         let paths = UserDefaults.standard.stringArray(forKey: recentKey) ?? []
         recent = paths.map { URL(fileURLWithPath: $0) }
             .filter { FileManager.default.fileExists(atPath: $0.path) }
+        restoreOpenProjects()
+    }
+
+    /// Открывает файлы, которые были открыты при прошлом выходе (пропавшие молча пропускает).
+    private func restoreOpenProjects() {
+        let paths = UserDefaults.standard.stringArray(forKey: openKey) ?? []
+        for path in paths where FileManager.default.fileExists(atPath: path) {
+            let url = URL(fileURLWithPath: path)
+            guard !projects.contains(where: { $0.url == url }) else { continue }
+            let project = MakefileProject(url: url, trusted: isTrusted(url))
+            projects.append(project)
+            Task { await project.reload() }
+        }
+        let selected = UserDefaults.standard.string(forKey: selectedKey)
+        selectedProjectID = projects.first { $0.url.path == selected }?.id ?? projects.last?.id
+    }
+
+    /// Запоминает открытые файлы и выбранный, чтобы открыть их при следующем запуске.
+    private func saveOpenProjects() {
+        UserDefaults.standard.set(projects.map(\.url.path), forKey: openKey)
+        UserDefaults.standard.set(selectedProject?.url.path, forKey: selectedKey)
     }
 
     // MARK: - Доверие
@@ -396,6 +442,7 @@ final class AppStore: ObservableObject {
             Task { await project.reload() }
         }
         remember(url)
+        saveOpenProjects()
         NSDocumentController.shared.noteNewRecentDocumentURL(url)
     }
 
@@ -412,6 +459,7 @@ final class AppStore: ObservableObject {
         project.close()
         projects.removeAll { $0.id == project.id }
         if selectedProjectID == project.id { selectedProjectID = projects.last?.id }
+        saveOpenProjects()
     }
 
     func showOpenPanel() {
