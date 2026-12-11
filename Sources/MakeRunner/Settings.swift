@@ -48,8 +48,11 @@ enum EditorLauncher {
             let errors = Pipe()
             p.standardError = errors
             p.standardOutput = FileHandle.nullDevice
+            let stderr: Data
             do {
                 try p.run()
+                // Сначала читаем: если ошибок больше, чем вмещает канал, команда ждала бы нас вечно.
+                stderr = errors.fileHandleForReading.readDataToEndOfFile()
                 p.waitUntilExit()
             } catch {
                 let message = error.localizedDescription
@@ -57,7 +60,7 @@ enum EditorLauncher {
                 return
             }
             guard p.terminationStatus != 0 else { return }
-            let message = String(decoding: errors.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            let message = String(decoding: stderr, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
             let text = message.isEmpty ? L("Код завершения %@", p.terminationStatus) : message
             Task { @MainActor in report(script, text) }
         }

@@ -18,24 +18,28 @@ struct QuickRunView: View {
 
     private var items: [Item] {
         let names = project.targets.map(\.name)
-        var result: [Item] = []
-        // Несколько точных имён — запуск вместе.
         let words = query.split(separator: " ").map(String.init)
-        if words.count > 1, words.allSatisfy({ names.contains($0) }) {
-            let request = RunRequest(targets: words)
-            result.append(Item(id: "multi:" + words.joined(separator: " "), request: request,
-                               title: request.displayCommand, subtitle: L("Запустить цели по очереди")))
+        // Несколько имён: первые уже набраны полностью, последнее подбирается по мере ввода.
+        if words.count > 1 {
+            let leading = Array(words.dropLast())
+            guard leading.allSatisfy(names.contains) else { return [] }
+            let last = words[words.count - 1]
+            let candidates = names.contains(last) ? [last] + FuzzyMatcher.filter(last, names).filter { $0 != last }
+                                                  : FuzzyMatcher.filter(last, names)
+            return candidates.prefix(30).map { name in
+                let request = RunRequest(targets: leading + [name])
+                return Item(id: "multi:" + request.targets.joined(separator: " "), request: request,
+                            title: request.displayCommand, subtitle: L("Запустить цели по очереди"))
+            }
         }
         // Избранное выше остального при пустом запросе.
-        let ordered = query.isEmpty
+        let ordered = words.isEmpty
             ? project.memory.favorites.filter(names.contains) + names.filter { !project.isFavorite($0) }
-            : FuzzyMatcher.filter(query, names)
-        for name in ordered.prefix(30) {
-            let request = project.parameters(for: name)
-            result.append(Item(id: name, request: request, title: name,
-                               subtitle: project.target(named: name)?.description))
+            : FuzzyMatcher.filter(words[0], names)
+        return ordered.prefix(30).map { name in
+            Item(id: name, request: project.parameters(for: name), title: name,
+                 subtitle: project.target(named: name)?.description)
         }
-        return result
     }
 
     var body: some View {

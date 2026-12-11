@@ -53,6 +53,27 @@ final class PTYProcessTests: XCTestCase {
         XCTAssertEqual(run.exitCode, 3)
     }
 
+    /// Ввод больше буфера терминала доходит целиком: запись ждёт, пока программа читает.
+    func testLargeInputIsDeliveredCompletely() throws {
+        let run = try Run("stty -echo; wc -l | tr -d ' '")
+        let line = String(repeating: "x", count: 99) + "\n"
+        let input = Data(String(repeating: line, count: 2000).utf8)
+        DispatchQueue.global().async {
+            run.pty.write(input)
+            run.pty.write(Data([0x04]))   // Ctrl+D: конец ввода
+        }
+        wait(for: [run.exited], timeout: 15)
+        XCTAssertTrue(run.waitFor("2000"), run.text)
+        XCTAssertEqual(run.exitCode, 0)
+    }
+
+    func testWriteAfterCloseIsIgnored() throws {
+        let run = try Run("sleep 5")
+        run.pty.closeTerminal()
+        run.pty.write(Data("ignored\n".utf8))
+        wait(for: [run.exited], timeout: 5)
+    }
+
     func testWorkingDirectory() throws {
         let run = try Run("pwd -P", directory: "/usr/bin")
         wait(for: [run.exited, run.outputEnded], timeout: 5)

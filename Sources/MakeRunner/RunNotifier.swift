@@ -1,6 +1,6 @@
 import AppKit
 import MakeRunnerCore
-import UserNotifications
+@preconcurrency import UserNotifications
 
 /// Уведомления о завершении долгих запусков и значок с числом идущих команд на иконке в Dock.
 @MainActor
