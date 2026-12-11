@@ -247,7 +247,10 @@ public enum MakefileParser {
             }
             let piece = buffer.isEmpty ? line : String(line.drop(while: { $0 == " " || $0 == "\t" }))
             if line.hasSuffix("\\") {
-                buffer += String(piece.dropLast()) + " "
+                // Как в make: `\` с переводом строки и пробелы вокруг превращаются в один пробел.
+                var head = Substring(piece.dropLast())
+                while let last = head.last, last == " " || last == "\t" { head = head.dropLast() }
+                buffer += String(head) + " "
             } else {
                 out.append(LogicalLine(line: start, text: buffer + piece, isRecipe: false))
                 buffer = ""
