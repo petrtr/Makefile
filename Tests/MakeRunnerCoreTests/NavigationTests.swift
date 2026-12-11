@@ -48,9 +48,12 @@ final class NavigationTests: XCTestCase {
         XCTAssertNotNil(FuzzyMatcher.score("TST", "test"))
     }
 
-    func testEvaluatorArgumentsAndParsing() {
-        XCTAssertNil(MakeVariableEvaluator.arguments(for: "bad name"))
-        XCTAssertNotNil(MakeVariableEvaluator.arguments(for: "CFLAGS"))
+    func testEvaluatorArgumentsAndParsing() throws {
+        XCTAssertNil(MakeVariableEvaluator.printerMakefile(for: "bad name"))
+        XCTAssertNil(MakeVariableEvaluator.printerMakefile(for: "$(shell rm x)"))
+        let printer = try XCTUnwrap(MakeVariableEvaluator.printerMakefile(for: "CFLAGS"))
+        XCTAssertTrue(printer.contains("\n\t$(info "), "рецепт должен начинаться с табуляции")
+        XCTAssertTrue(printer.contains("$(CFLAGS)"))
         XCTAssertEqual(MakeVariableEvaluator.value(from: "noise\n__MAKERUNNER_VALUE_BEGIN__a b__MAKERUNNER_VALUE_END__\n"), "a b")
         XCTAssertNil(MakeVariableEvaluator.value(from: "nothing"))
     }

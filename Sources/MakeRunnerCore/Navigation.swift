@@ -74,13 +74,17 @@ public enum MakeVariableEvaluator {
     private static let end = "__MAKERUNNER_VALUE_END__"
     private static let target = ".makerunner-print-variable"
 
-    /// Аргументы make (после `-f файл`). `--eval` добавляет служебную цель, которая печатает
-    /// значение при раскрытии рецепта, то есть уже после чтения всех Makefile.
-    public static func arguments(for name: String) -> [String]? {
+    /// Служебный Makefile, который читается после основного (`-f основной -f служебный`). Его цель печатает
+    /// значение при раскрытии рецепта, то есть уже после чтения всех Makefile. Так работает и make 3.81
+    /// из macOS, в котором нет `--eval`.
+    public static func printerMakefile(for name: String) -> String? {
         guard RunRequest.isValidVariableName(name) else { return nil }
-        return ["-s", "--no-print-directory",
-                "--eval", "\(target): ; $(info \(begin)$(\(name))\(end))@:",
-                target]
+        return "\(target):\n\t$(info \(begin)$(\(name))\(end))@:\n"
+    }
+
+    /// Аргументы make после `-f основной`.
+    public static func arguments(printer: URL) -> [String] {
+        ["-s", "--no-print-directory", "-f", printer.path, target]
     }
 
     /// Значение из вывода make или nil, если служебной строки нет.
@@ -92,12 +96,16 @@ public enum MakeVariableEvaluator {
 
     /// Вычисляет значение (до 10 секунд).
     public static func evaluate(_ name: String, makefile: URL) async -> Result<String, Error> {
-        guard let args = arguments(for: name) else {
+        guard let printer = printerMakefile(for: name) else {
             return .failure(NSError(domain: "MakeRunner", code: 1,
                                     userInfo: [NSLocalizedDescriptionKey: "Неверное имя переменной"]))
         }
+        let printerURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("makerunner-print-\(UUID().uuidString).mk")
+        defer { try? FileManager.default.removeItem(at: printerURL) }
         do {
-            let r = try await ProcessRunner.make(args, makefile: makefile, timeout: 10)
+            try printer.write(to: printerURL, atomically: true, encoding: .utf8)
+            let r = try await ProcessRunner.make(arguments(printer: printerURL), makefile: makefile, timeout: 10)
             if r.timedOut {
                 return .failure(NSError(domain: "MakeRunner", code: 2,
                                         userInfo: [NSLocalizedDescriptionKey: "make не ответил за 10 секунд"]))
