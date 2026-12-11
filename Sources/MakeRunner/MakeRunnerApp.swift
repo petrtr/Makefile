@@ -35,6 +35,9 @@ struct MakeRunnerApp: App {
                 Button("Остановить") { RunCommands.stop() }
                     .keyboardShortcut(".", modifiers: .command)
                     .disabled(store.selectedProject == nil)
+                Button("Быстрый запуск…") { store.selectedProject?.showQuickRun = true }
+                    .keyboardShortcut("k", modifiers: .command)
+                    .disabled(store.selectedProject == nil)
                 Divider()
                 Button("Обзор Makefile") { store.selectedProject?.selection = MakefileProject.overviewTag }
                     .keyboardShortcut("0", modifiers: .command)

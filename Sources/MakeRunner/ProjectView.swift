@@ -50,6 +50,9 @@ struct ProjectView: View {
                 }
             }
         }
+        .sheet(isPresented: $project.showQuickRun) {
+            QuickRunView(project: project)
+        }
         .navigationTitle(project.displayName)
         .navigationSubtitle(project.url.deletingLastPathComponent().path)
     }

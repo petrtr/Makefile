@@ -361,10 +361,13 @@ struct RunParametersView: View {
                                 .font(.system(.body, design: .monospaced))
                                 .frame(minWidth: 140, maxWidth: 260)
                                 .accessibilityLabel("Значение \(v.name)")
-                            Text(v.description ?? "по умолчанию \(v.op) \(v.value.isEmpty ? "(пусто)" : v.value)")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(2)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(v.description ?? "по умолчанию \(v.op) \(v.value.isEmpty ? "(пусто)" : v.value)")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(2)
+                                evaluation(v.name)
+                            }
                         }
                     }
                     ForEach(custom, id: \.name) { o in
@@ -442,6 +445,30 @@ struct RunParametersView: View {
             Text("Параметры запоминаются для этой цели и действуют при каждом её запуске, в том числе двойным щелчком в списке.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
+        }
+    }
+
+    /// «= значение», вычисленное make; кнопка видна только для доверенных файлов.
+    @ViewBuilder
+    private func evaluation(_ name: String) -> some View {
+        switch project.evaluated[name] {
+        case .running:
+            ProgressView().controlSize(.mini)
+        case let .value(value):
+            Text("= " + (value.isEmpty ? "(пусто)" : value))
+                .font(.system(.caption, design: .monospaced))
+                .textSelection(.enabled)
+                .lineLimit(3)
+                .help("Значение, которое make подставит сейчас")
+        case let .failed(message):
+            Text(message).font(.caption).foregroundStyle(.red).lineLimit(2)
+        case nil:
+            if project.isTrusted {
+                Button("Вычислить") { Task { await project.evaluate(name) } }
+                    .buttonStyle(.link)
+                    .font(.caption)
+                    .help("Спросить у make итоговое значение (с подстановкой $(…) и include)")
+            }
         }
     }
 
