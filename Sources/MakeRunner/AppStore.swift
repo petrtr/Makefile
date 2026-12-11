@@ -415,7 +415,7 @@ final class AppStore: ObservableObject {
     private let recentKey = "recentMakefiles"
     private static let trustedKey = "trustedMakefiles"
     /// Makefile, которым пользователь доверился: make может читать их сам (`make -p`, «Вычислить», `make -n`).
-    @Published private(set) var trustedPaths: [String] = UserDefaults.standard.stringArray(forKey: AppStore.trustedKey) ?? []
+    @Published private(set) var trustedPaths: [String] = []
     /// Порядок, в котором их ищет GNU make.
     private static let makefileNames = ["GNUmakefile", "makefile", "Makefile"]
 
@@ -430,6 +430,7 @@ final class AppStore: ObservableObject {
 
     init() {
         RunSession.activityChanged = { RunNotifier.updateDockBadge() }
+        trustedPaths = UserDefaults.standard.stringArray(forKey: Self.trustedKey) ?? []
         let paths = UserDefaults.standard.stringArray(forKey: recentKey) ?? []
         recent = paths.map { URL(fileURLWithPath: $0) }
             .filter { FileManager.default.fileExists(atPath: $0.path) }
