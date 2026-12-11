@@ -117,7 +117,8 @@ final class PTYProcessTests: XCTestCase {
 
     func testBackgroundProcessKeepsGroupAliveAfterExit() throws {
         // Когда лидер сессии выходит, группа получает SIGHUP: «выживает» только тот, кто его игнорирует (nohup).
-        let run = try Run("(trap '' HUP; exec sleep 30) >/dev/null 2>&1 </dev/null & echo started")
+        // SIGHUP игнорируется ещё до запуска фонового процесса, иначе он может не успеть.
+        let run = try Run("trap '' HUP; sleep 30 >/dev/null 2>&1 </dev/null & echo started")
         wait(for: [run.exited], timeout: 5)
         XCTAssertEqual(run.exitCode, 0)
         XCTAssertTrue(run.pty.isGroupAlive)
