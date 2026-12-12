@@ -13,7 +13,7 @@ OBJS = $(SRCS:.c=.o)
 include common.mk
 
 .DEFAULT_GOAL := all
-.PHONY: all test lint deploy serve greet wizard ask-number secret clean
+.PHONY: all test lint deploy serve greet wizard ask-number secret broken clean
 
 ##@ Проверки
 
@@ -65,6 +65,15 @@ secret: ## Ввести пароль без отображения на экра
 
 app: $(OBJS) ## Собрать программу из исходников
 	@echo "Линкую $^"
+
+broken: ## Сборка с ошибками и предупреждениями: переход между ними ⌘' и ⇧⌘'
+	@echo "Компилирую main.c"
+	@echo "main.c:12:5: warning: unused variable 'count' [-Wunused-variable]"
+	@echo "main.c:20:3: error: use of undeclared identifier 'reslt'"
+	@for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do echo "  ... строка вывода $$i"; done
+	@echo "util.c:7:1: error: expected ';' after top level declarator"
+	@echo "net.c:33:9: warning: implicit conversion loses integer precision"
+	@exit 2
 
 # Учебное правило: «компилирует» любой .o без настоящих исходников.
 %.o:

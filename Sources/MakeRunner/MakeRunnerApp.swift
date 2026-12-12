@@ -49,6 +49,13 @@ struct MakeRunnerApp: App {
                     .keyboardShortcut("k", modifiers: .command)
                     .disabled(store.selectedProject == nil)
                 Divider()
+                Button(L("Следующая ошибка")) { RunCommands.showDiagnostic(forward: true) }
+                    .keyboardShortcut("'", modifiers: .command)
+                    .disabled(store.selectedProject == nil)
+                Button(L("Предыдущая ошибка")) { RunCommands.showDiagnostic(forward: false) }
+                    .keyboardShortcut("'", modifiers: [.command, .shift])
+                    .disabled(store.selectedProject == nil)
+                Divider()
                 Button(L("Обзор Makefile")) { store.selectedProject?.selection = MakefileProject.overviewTag }
                     .keyboardShortcut("0", modifiers: .command)
                     .disabled(store.selectedProject == nil)
@@ -164,6 +171,11 @@ enum RunCommands {
     static func stop() {
         guard let run = project?.activeRun, run.state.isActive || run.processAlive else { return NSSound.beep() }
         run.stop()
+    }
+
+    /// Переходит к следующей или предыдущей ошибке (предупреждению) в выводе панели.
+    static func showDiagnostic(forward: Bool) {
+        if project?.activeRun?.output.selectDiagnostic(forward: forward) != true { NSSound.beep() }
     }
 }
 
