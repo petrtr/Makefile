@@ -33,11 +33,15 @@ test: ## Запустить тесты (swift test; предупреждения
 	swift test -Xswiftc -warnings-as-errors
 
 # Иконка .icns из PNG 1024×1024 (sips и iconutil есть в любой macOS)
-$(ICNS): Resources/AppIcon.png
+# На macOS 27 у значков 16 и 32 pt в 1× появляется вторая рамка.
+# Для этих размеров оставляем только 2×, из которых macOS сама получает 1×.
+$(ICNS): Resources/AppIcon.png Makefile
 	rm -rf "$(ICONSET)"
 	mkdir -p "$(ICONSET)"
 	for s in 16 32 128 256 512; do \
-	  sips -z $$s $$s "$<" --out "$(ICONSET)/icon_$${s}x$${s}.png" >/dev/null; \
+	  if [ "$$s" -ge 128 ]; then \
+	    sips -z $$s $$s "$<" --out "$(ICONSET)/icon_$${s}x$${s}.png" >/dev/null; \
+	  fi; \
 	  d=$$((s * 2)); sips -z $$d $$d "$<" --out "$(ICONSET)/icon_$${s}x$${s}@2x.png" >/dev/null; \
 	done
 	iconutil -c icns "$(ICONSET)" -o "$@"
