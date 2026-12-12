@@ -17,6 +17,8 @@ struct OutputTextView: NSViewRepresentable {
         var sessionID: UUID?
         /// Абсолютный номер следующего непримененного изменения (см. `RunOutput.ops(since:)`).
         var applied = 0
+        /// Последний показанный переход к ошибке (`RunOutput.revealCount`).
+        var revealed = 0
     }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
@@ -95,6 +97,8 @@ struct OutputTextView: NSViewRepresentable {
             // Другой запуск: показываем его вывод целиком и в конце.
             rebuild(storage, c)
             c.sessionID = session.id
+            c.revealed = output.revealCount
+            tv.highlightDiagnostic(nil)
             session.resize(columns: tv.columns)
             // Ширина могла посчитаться раньше, чем появился обработчик: передаём её проекту для следующих
             // запусков (после прохода обновления, чтобы не менять состояние посреди него).
@@ -105,25 +109,33 @@ struct OutputTextView: NSViewRepresentable {
             return
         }
 
-        guard c.applied < output.opsEnd else { return }
-        if let ops = output.ops(since: c.applied) {
-            storage.beginEditing()
-            for op in ops {
-                switch op {
-                case let .append(text): storage.append(text)
-                case let .deleteBack(n): storage.deleteLastCharacters(n)
-                case .clearLine: storage.clearCurrentLine()
-                case let .trimHead(n): storage.deleteCharacters(in: NSRange(location: 0, length: min(n, storage.length)))
+        if c.applied < output.opsEnd {
+            if let ops = output.ops(since: c.applied) {
+                storage.beginEditing()
+                for op in ops {
+                    switch op {
+                    case let .append(text): storage.append(text)
+                    case let .deleteBack(n): storage.deleteLastCharacters(n)
+                    case .clearLine: storage.clearCurrentLine()
+                    case let .trimHead(n): storage.deleteCharacters(in: NSRange(location: 0, length: min(n, storage.length)))
+                    }
                 }
+                storage.endEditing()
+                c.applied = output.opsEnd
+            } else {
+                // Отстали дальше, чем хранится изменений: берём текст целиком.
+                rebuild(storage, c)
+                tv.highlightDiagnostic(nil)
             }
-            storage.endEditing()
-            c.applied = output.opsEnd
-        } else {
-            // Отстали дальше, чем хранится изменений: берём текст целиком.
-            rebuild(storage, c)
+            tv.outputChanged()
+            if wasAtBottom && c.revealed == output.revealCount { tv.scrollToEndOfDocument(nil) }
         }
-        tv.outputChanged()
-        if wasAtBottom { tv.scrollToEndOfDocument(nil) }
+
+        // Переход к ошибке (⌘' / ⇧⌘'): прокрутить к ней и подсветить строку.
+        if c.revealed != output.revealCount {
+            c.revealed = output.revealCount
+            tv.highlightDiagnostic(output.diagnostics.currentItem?.range, reveal: true)
+        }
     }
 
     private func rebuild(_ storage: NSTextStorage, _ c: Coordinator) {
@@ -230,6 +242,32 @@ final class TerminalTextView: NSTextView {
         } else {
             super.clicked(onLink: link, at: charIndex)
         }
+    }
+
+    // MARK: Переход к ошибкам
+
+    /// Подсвечивает строку с выбранной ошибкой (nil — снять подсветку) и, если надо, прокручивает к ней.
+    /// Подсветка — временный атрибут разметки: сам текст вывода не меняется.
+    func highlightDiagnostic(_ range: NSRange?, reveal: Bool = false) {
+        guard let lm = layoutManager, let tc = textContainer, let storage = textStorage else { return }
+        lm.removeTemporaryAttribute(.backgroundColor, forCharacterRange: NSRange(location: 0, length: storage.length))
+        guard let range, range.length > 0, NSMaxRange(range) <= storage.length else { return }
+        lm.addTemporaryAttribute(.backgroundColor, value: NSColor.systemYellow.withAlphaComponent(0.3),
+                                 forCharacterRange: range)
+        guard reveal else { return }
+        // Строку — в середину видимой области, а не к краю, как делает scrollRangeToVisible.
+        let glyphs = lm.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+        lm.ensureLayout(forGlyphRange: glyphs)
+        var rect = lm.boundingRect(forGlyphRange: glyphs, in: tc)
+        rect.origin.y += textContainerOrigin.y
+        if let clip = enclosingScrollView?.contentView {
+            let y = max(0, min(rect.midY - clip.bounds.height / 2, bounds.height - clip.bounds.height))
+            clip.scroll(to: NSPoint(x: clip.bounds.origin.x, y: y))
+            enclosingScrollView?.reflectScrolledClipView(clip)
+        } else {
+            scrollRangeToVisible(range)
+        }
+        showFindIndicator(for: range)
     }
 
     // MARK: Поиск

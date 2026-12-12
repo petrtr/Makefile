@@ -29,6 +29,20 @@ final class RunOutput: ObservableObject {
 
     var plainText: String { transcript.string }
 
+    /// Ошибки и предупреждения в выводе и выбранная из них (переход ⌘' / ⇧⌘').
+    /// Не @Published: меняется только вместе с `version` или `revealCount`, а копия при каждом изменении
+    /// длинного списка обходилась бы дорого.
+    private(set) var diagnostics = DiagnosticIndex()
+    /// Растёт при каждом переходе к ошибке: окно вывода прокручивает к ней, даже если она та же.
+    @Published private(set) var revealCount = 0
+
+    /// Переходит к следующей или предыдущей ошибке. false — ошибок нет.
+    @discardableResult
+    func selectDiagnostic(forward: Bool) -> Bool {
+        guard diagnostics.select(forward: forward) else { return false }
+        revealCount += 1
+        return true
+    }
 
     /// Ссылка на открытие файла в редакторе: `makerunner-open:?path=…&line=…`.
     static func link(path: String, line: Int) -> URL? {
@@ -58,6 +72,7 @@ final class RunOutput: ObservableObject {
         // Окно отстанет от журнала изменений и возьмёт пустой текст целиком.
         opsBase = opsEnd + 1
         ops = []
+        diagnostics.reset()
         version += 1
     }
 
@@ -84,7 +99,9 @@ final class RunOutput: ObservableObject {
             if nl.location != NSNotFound { cut = nl.location + 1 }
             transcript.deleteCharacters(in: NSRange(location: 0, length: cut))
             ops.append(.trimHead(cut))
+            diagnostics.trimHead(cut)
         }
+        diagnostics.update(with: transcript.mutableString)
         if ops.count > 4000 {
             let drop = ops.count - 1000
             ops.removeFirst(drop)

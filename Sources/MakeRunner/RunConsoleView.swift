@@ -66,6 +66,8 @@ struct RunConsoleView: View {
 
             RunStatusView(session: session)
 
+            DiagnosticNavigator(output: session.output)
+
             Spacer()
 
             if session.state.isActive {
@@ -204,6 +206,62 @@ struct RunConsoleView: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
+    }
+}
+
+/// Число ошибок и предупреждений в выводе и переход между ними (⌘' / ⇧⌘', как в Xcode).
+/// Отдельный view: он следит за выводом, а остальная шапка при каждой новой строке не перерисовывается.
+private struct DiagnosticNavigator: View {
+    @ObservedObject var output: RunOutput
+
+    var body: some View {
+        let index = output.diagnostics
+        if !index.items.isEmpty {
+            HStack(spacing: 6) {
+                Button {
+                    output.selectDiagnostic(forward: true)
+                } label: {
+                    HStack(spacing: 6) {
+                        if index.errorCount > 0 {
+                            Label(String(index.errorCount), systemImage: "xmark.octagon.fill")
+                                .foregroundStyle(.red)
+                        }
+                        if index.warningCount > 0 {
+                            Label(String(index.warningCount), systemImage: "exclamationmark.triangle.fill")
+                                .foregroundStyle(.orange)
+                        }
+                        if let current = index.current {
+                            Text(L("%@ из %@", current + 1, index.items.count))
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .labelStyle(.titleAndIcon)
+                    .monospacedDigit()
+                }
+                .buttonStyle(.borderless)
+                .help(L("Ошибок: %@, предупреждений: %@. Щелчок — к следующей (⌘')",
+                        index.errorCount, index.warningCount))
+
+                ControlGroup {
+                    Button {
+                        output.selectDiagnostic(forward: false)
+                    } label: {
+                        Label(L("Предыдущая ошибка"), systemImage: "chevron.up")
+                    }
+                    .help(L("Предыдущая ошибка или предупреждение (⇧⌘')"))
+                    Button {
+                        output.selectDiagnostic(forward: true)
+                    } label: {
+                        Label(L("Следующая ошибка"), systemImage: "chevron.down")
+                    }
+                    .help(L("Следующая ошибка или предупреждение (⌘')"))
+                }
+                .labelStyle(.iconOnly)
+                .controlSize(.small)
+                .fixedSize()
+            }
+            .font(.callout)
+        }
     }
 }
 
