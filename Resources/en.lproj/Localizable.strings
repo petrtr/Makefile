@@ -219,9 +219,12 @@
 "Сейчас двойной клик по Makefile в Finder открывает «%@». Изменить это можно и позже в настройках (⌘,)." = "Double-clicking a Makefile in Finder currently opens “%@”. You can change this later in Settings (⌘,).";
 "Двойной клик по Makefile в Finder будет открывать MakeRunner. Изменить это можно и позже в настройках (⌘,)." = "Double-clicking a Makefile in Finder will open MakeRunner. You can change this later in Settings (⌘,).";
 "Не сейчас" = "Not Now";
-"Следующая ошибка" = "Next Issue";
-"Предыдущая ошибка" = "Previous Issue";
+"Следующая ошибка" = "Next Error";
+"Предыдущая ошибка" = "Previous Error";
 "%@ из %@" = "%@ of %@";
-"Ошибок: %@, предупреждений: %@. Щелчок — к следующей (⌘')" = "Errors: %@, warnings: %@. Click to go to the next one (⌘')";
+"Ошибок: %@. Щелчок — к следующей ошибке (⌥⌘'), с ⇧ — к предыдущей" = "Errors: %@. Click for the next error (⌥⌘'), Shift-click for the previous one";
+"Предупреждений: %@. Щелчок — к следующему, с ⇧ — к предыдущему" = "Warnings: %@. Click for the next warning, Shift-click for the previous one";
+"Следующая ошибка или предупреждение" = "Next Issue";
+"Предыдущая ошибка или предупреждение" = "Previous Issue";
 "Следующая ошибка или предупреждение (⌘')" = "Next error or warning (⌘')";
 "Предыдущая ошибка или предупреждение (⇧⌘')" = "Previous error or warning (⇧⌘')";
