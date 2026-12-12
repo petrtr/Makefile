@@ -83,6 +83,11 @@ struct SettingsView: View {
     /// Откуда взято окружение команд; nil — ещё читается.
     @State private var environmentSource: ShellEnvironment.Source?
     @State private var reloadingEnvironment = false
+    @AppStorage(FinderDefaults.autoAssignKey) private var assignOpenedFiles = true
+    /// Результат последнего назначения в разделе «Двойной клик в Finder».
+    @State private var finderStatus: String?
+    /// Меняется после назначения, чтобы перечитать, кто открывает *.mk.
+    @State private var finderRefresh = 0
 
     var body: some View {
         Form {
@@ -95,6 +100,12 @@ struct SettingsView: View {
                     .fixedSize(horizontal: false, vertical: true)
             } header: {
                 Text(L("Открывать Makefile в редакторе"))
+            }
+
+            Section {
+                finderSection
+            } header: {
+                Text(L("Двойной клик в Finder"))
             }
 
             Section {
@@ -149,6 +160,69 @@ struct SettingsView: View {
         }
         .frame(width: 520)
         .padding(.vertical, 8)
+    }
+
+    @ViewBuilder
+    private var finderSection: some View {
+        if FinderDefaults.appURL == nil {
+            Text(L("Доступно, когда MakeRunner запущен как приложение (make run или make install), а не через swift run."))
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        } else {
+            Toggle(L("Открывать в MakeRunner каждый открытый в нём Makefile"), isOn: $assignOpenedFiles)
+            Text(L("У Makefile нет расширения, поэтому macOS не может назначить приложение сразу для всех таких файлов. MakeRunner назначает себя для каждого файла, который вы в нём открыли: дальше двойной клик по этому файлу откроет MakeRunner. Вручную то же делает Finder: «Свойства» (⌘I) → «Открывать в программе»."))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack {
+                Button(L("Назначить для недавних файлов")) { assignRecent() }
+                    .disabled(AppStore.shared.recent.isEmpty && AppStore.shared.projects.isEmpty)
+                Spacer()
+            }
+            HStack(alignment: .firstTextBaseline) {
+                Text(mkStatus)
+                    .font(.callout)
+                    .id(finderRefresh)
+                Spacer()
+                Button(L("Открывать *.mk в MakeRunner")) { assignMk() }
+                    .disabled(FinderDefaults.ownsMkFiles)
+                    .id(finderRefresh)
+            }
+            if let finderStatus {
+                Text(finderStatus)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private var mkStatus: String {
+        if FinderDefaults.ownsMkFiles { return L("Файлы *.mk открываются в MakeRunner.") }
+        if let name = FinderDefaults.mkHandlerName { return L("Файлы *.mk открываются в «%@».", name) }
+        return L("Для файлов *.mk приложение не назначено.")
+    }
+
+    private func assignRecent() {
+        let store = AppStore.shared
+        var files = store.projects.map(\.url)
+        for url in store.recent where !files.contains(url) { files.append(url) }
+        Task {
+            let done = await FinderDefaults.assign(files)
+            finderStatus = L("Назначено файлов: %@ из %@.", done, files.count)
+        }
+    }
+
+    private func assignMk() {
+        Task {
+            do {
+                try await FinderDefaults.assignMkFiles()
+                finderStatus = nil
+            } catch {
+                finderStatus = L("Не удалось назначить: %@", error.localizedDescription)
+            }
+            finderRefresh += 1
+        }
     }
 
     private func reloadEnvironment() {
