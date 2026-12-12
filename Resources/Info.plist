@@ -35,17 +35,30 @@
     <string>NSApplication</string>
     <key>CFBundleDocumentTypes</key>
     <array>
-        <!-- Makefile и текстовые файлы: MakeRunner в «Открыть с помощью», но не по умолчанию. -->
+        <!-- Файлы *.mk (public.make-source): MakeRunner претендует на роль приложения по умолчанию.
+             Если их уже открывает другое приложение (например, Xcode), назначить можно в настройках MakeRunner. -->
         <dict>
             <key>CFBundleTypeName</key>
             <string>Makefile</string>
             <key>CFBundleTypeRole</key>
             <string>Viewer</string>
             <key>LSHandlerRank</key>
-            <string>Alternate</string>
+            <string>Default</string>
             <key>LSItemContentTypes</key>
             <array>
                 <string>public.make-source</string>
+            </array>
+        </dict>
+        <!-- Текстовые файлы: MakeRunner в «Открыть с помощью», но не по умолчанию. -->
+        <dict>
+            <key>CFBundleTypeName</key>
+            <string>Plain text</string>
+            <key>CFBundleTypeRole</key>
+            <string>Viewer</string>
+            <key>LSHandlerRank</key>
+            <string>Alternate</string>
+            <key>LSItemContentTypes</key>
+            <array>
                 <string>public.plain-text</string>
             </array>
         </dict>

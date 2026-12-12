@@ -205,3 +205,16 @@
 "Окружение взято из интерактивной оболочки %@, как в Терминале." = "The environment comes from the interactive shell %@, as in Terminal.";
 "Интерактивная оболочка %@ не ответила за 6 секунд (например, .zshrc запускает tmux): взят только PATH из login-оболочки, без .zshrc." = "The interactive shell %@ didn't respond within 6 seconds (for example, .zshrc starts tmux): only PATH from the login shell is used, without .zshrc.";
 "Оболочка не ответила: используется PATH приложения и стандартные папки Homebrew." = "The shell didn't respond: the app's PATH and the standard Homebrew folders are used.";
+
+/* Двойной клик в Finder */
+"Двойной клик в Finder" = "Double-Click in Finder";
+"Доступно, когда MakeRunner запущен как приложение (make run или make install), а не через swift run." = "Available when MakeRunner runs as an app (make run or make install), not via swift run.";
+"Открывать в MakeRunner каждый открытый в нём Makefile" = "Open each Makefile opened in MakeRunner with MakeRunner";
+"У Makefile нет расширения, поэтому macOS не может назначить приложение сразу для всех таких файлов. MakeRunner назначает себя для каждого файла, который вы в нём открыли: дальше двойной клик по этому файлу откроет MakeRunner. Вручную то же делает Finder: «Свойства» (⌘I) → «Открывать в программе»." = "A Makefile has no extension, so macOS can't assign one app to all such files. MakeRunner assigns itself to each file you open in it: after that, double-clicking that file opens MakeRunner. Finder does the same manually: Get Info (⌘I) → Open with.";
+"Назначить для недавних файлов" = "Assign to Recent Files";
+"Открывать *.mk в MakeRunner" = "Open *.mk with MakeRunner";
+"Файлы *.mk открываются в MakeRunner." = "*.mk files open with MakeRunner.";
+"Файлы *.mk открываются в «%@»." = "*.mk files open with “%@”.";
+"Для файлов *.mk приложение не назначено." = "No app is assigned to *.mk files.";
+"Назначено файлов: %@ из %@." = "Files assigned: %@ of %@.";
+"Не удалось назначить: %@" = "Couldn't assign: %@";

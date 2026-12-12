@@ -133,6 +133,7 @@ final class AppStore: ObservableObject {
         remember(url)
         saveOpenProjects()
         NSDocumentController.shared.noteNewRecentDocumentURL(url)
+        FinderDefaults.noteOpened(url)
     }
 
     /// Закрывает Makefile; если в нём идут запуски — спрашивает.
