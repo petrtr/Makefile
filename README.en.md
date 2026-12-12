@@ -9,9 +9,8 @@ output, answers to prompts, and parameters.
 
 Browse:
 - open a Makefile with ⌘O, by dragging a file or folder onto the window, or with "Open With" in Finder;
-- double-click a Makefile in Finder: once a file has been opened in MakeRunner, double-clicking it opens
-  MakeRunner (a Makefile has no extension, so the app is assigned per file). In Settings (⌘,) you can turn
-  this off, assign MakeRunner to recent files at once, and to all `*.mk` files;
+- double-click a Makefile in Finder: on first launch MakeRunner offers to open all Makefile, GNUmakefile
+  and `*.mk` files (usually Xcode does). The same is in Settings (⌘,), "Double-Click in Finder";
 - targets with descriptions from `target: ## description` or the comment above the target, grouped by `##@ Section`;
 - target details: prerequisites, variables used, recipe, and a dry run with `make -n` using the same variables and flags as the run;
 - "Open File" opens the Makefile (or included file) at the target's line in your editor

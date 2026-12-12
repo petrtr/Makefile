@@ -70,6 +70,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.activate(ignoringOtherApps: true)
         // PATH из login-shell считаем заранее, чтобы первый запуск не ждал.
         DispatchQueue.global(qos: .utility).async { _ = ShellEnvironment.environment }
+        // Один раз предлагаем открывать Makefile из Finder в MakeRunner (после того как окно появится).
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { FinderDefaults.offerOnce() }
         // Файлы из командной строки (`MakeRunner path/Makefile`) AppKit сам передаёт
         // в application(_:open:), поэтому отдельно argv не разбираем.
     }

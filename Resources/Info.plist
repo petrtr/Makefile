@@ -35,8 +35,8 @@
     <string>NSApplication</string>
     <key>CFBundleDocumentTypes</key>
     <array>
-        <!-- Файлы *.mk (public.make-source): MakeRunner претендует на роль приложения по умолчанию.
-             Если их уже открывает другое приложение (например, Xcode), назначить можно в настройках MakeRunner. -->
+        <!-- Makefile, GNUmakefile и *.mk: macOS считает их типом public.make-source. MakeRunner претендует
+             на роль приложения по умолчанию; если его уже открывает Xcode, назначить можно в настройках MakeRunner. -->
         <dict>
             <key>CFBundleTypeName</key>
             <string>Makefile</string>

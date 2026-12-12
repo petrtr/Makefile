@@ -209,12 +209,13 @@
 /* Двойной клик в Finder */
 "Двойной клик в Finder" = "Double-Click in Finder";
 "Доступно, когда MakeRunner запущен как приложение (make run или make install), а не через swift run." = "Available when MakeRunner runs as an app (make run or make install), not via swift run.";
-"Открывать в MakeRunner каждый открытый в нём Makefile" = "Open each Makefile opened in MakeRunner with MakeRunner";
-"У Makefile нет расширения, поэтому macOS не может назначить приложение сразу для всех таких файлов. MakeRunner назначает себя для каждого файла, который вы в нём открыли: дальше двойной клик по этому файлу откроет MakeRunner. Вручную то же делает Finder: «Свойства» (⌘I) → «Открывать в программе»." = "A Makefile has no extension, so macOS can't assign one app to all such files. MakeRunner assigns itself to each file you open in it: after that, double-clicking that file opens MakeRunner. Finder does the same manually: Get Info (⌘I) → Open with.";
-"Назначить для недавних файлов" = "Assign to Recent Files";
-"Открывать *.mk в MakeRunner" = "Open *.mk with MakeRunner";
-"Файлы *.mk открываются в MakeRunner." = "*.mk files open with MakeRunner.";
-"Файлы *.mk открываются в «%@»." = "*.mk files open with “%@”.";
-"Для файлов *.mk приложение не назначено." = "No app is assigned to *.mk files.";
-"Назначено файлов: %@ из %@." = "Files assigned: %@ of %@.";
+"Открывать в MakeRunner" = "Open with MakeRunner";
+"Для Makefile, GNUmakefile и файлов *.mk. Вернуть другое приложение можно в Finder: «Свойства» (⌘I) → «Открывать в программе» → «Изменить всё»." = "For Makefile, GNUmakefile and *.mk files. To switch back to another app, use Finder: Get Info (⌘I) → Open with → Change All.";
+"Makefile открываются в MakeRunner." = "Makefiles open with MakeRunner.";
+"Makefile открываются в «%@»." = "Makefiles open with “%@”.";
+"Для Makefile приложение не назначено." = "No app is assigned to Makefiles.";
 "Не удалось назначить: %@" = "Couldn't assign: %@";
+"Открывать Makefile в MakeRunner?" = "Open Makefiles with MakeRunner?";
+"Сейчас двойной клик по Makefile в Finder открывает «%@». Изменить это можно и позже в настройках (⌘,)." = "Double-clicking a Makefile in Finder currently opens “%@”. You can change this later in Settings (⌘,).";
+"Двойной клик по Makefile в Finder будет открывать MakeRunner. Изменить это можно и позже в настройках (⌘,)." = "Double-clicking a Makefile in Finder will open MakeRunner. You can change this later in Settings (⌘,).";
+"Не сейчас" = "Not Now";
