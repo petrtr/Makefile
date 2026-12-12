@@ -105,4 +105,42 @@ final class DiagnosticsTests: XCTestCase {
         XCTAssertNil(index.current)
         XCTAssertTrue(index.items.isEmpty)
     }
+
+    func testSelectOnlyErrorsOrWarnings() {
+        var index = DiagnosticIndex()
+        index.update(with: "a: warning: 1\nb: error: 2\nc: warning: 3\nd: warning: 4\ne: error: 5\n" as NSString)
+        XCTAssertTrue(index.select(forward: true, only: .error))
+        XCTAssertEqual(index.current, 1)
+        XCTAssertEqual(index.position?.index, 1)
+        XCTAssertEqual(index.position?.total, 2)
+        index.select(forward: true, only: .error)
+        XCTAssertEqual(index.current, 4)
+        index.select(forward: true, only: .error)
+        XCTAssertEqual(index.current, 1)
+        // С текущей ошибки — к ближайшему предупреждению после неё.
+        index.select(forward: true, only: .warning)
+        XCTAssertEqual(index.current, 2)
+        XCTAssertEqual(index.filter, .warning)
+        XCTAssertEqual(index.position?.index, 2)
+        XCTAssertEqual(index.position?.total, 3)
+        index.select(forward: false, only: .warning)
+        XCTAssertEqual(index.current, 0)
+        index.select(forward: false, only: .warning)
+        XCTAssertEqual(index.current, 3)
+        // Все подряд.
+        index.select(forward: true)
+        XCTAssertEqual(index.current, 4)
+        XCTAssertNil(index.filter)
+        XCTAssertEqual(index.position?.index, 5)
+        XCTAssertEqual(index.position?.total, 5)
+    }
+
+    func testSelectOnlyMissingSeverity() {
+        var index = DiagnosticIndex()
+        index.update(with: "a: warning: 1\n" as NSString)
+        XCTAssertFalse(index.select(forward: true, only: .error))
+        XCTAssertNil(index.current)
+        XCTAssertTrue(index.select(forward: false, only: .warning))
+        XCTAssertEqual(index.current, 0)
+    }
 }

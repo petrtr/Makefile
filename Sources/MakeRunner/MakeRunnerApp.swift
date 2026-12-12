@@ -49,11 +49,17 @@ struct MakeRunnerApp: App {
                     .keyboardShortcut("k", modifiers: .command)
                     .disabled(store.selectedProject == nil)
                 Divider()
-                Button(L("Следующая ошибка")) { RunCommands.showDiagnostic(forward: true) }
+                Button(L("Следующая ошибка или предупреждение")) { RunCommands.showDiagnostic(forward: true) }
                     .keyboardShortcut("'", modifiers: .command)
                     .disabled(store.selectedProject == nil)
-                Button(L("Предыдущая ошибка")) { RunCommands.showDiagnostic(forward: false) }
+                Button(L("Предыдущая ошибка или предупреждение")) { RunCommands.showDiagnostic(forward: false) }
                     .keyboardShortcut("'", modifiers: [.command, .shift])
+                    .disabled(store.selectedProject == nil)
+                Button(L("Следующая ошибка")) { RunCommands.showDiagnostic(forward: true, only: .error) }
+                    .keyboardShortcut("'", modifiers: [.command, .option])
+                    .disabled(store.selectedProject == nil)
+                Button(L("Предыдущая ошибка")) { RunCommands.showDiagnostic(forward: false, only: .error) }
+                    .keyboardShortcut("'", modifiers: [.command, .option, .shift])
                     .disabled(store.selectedProject == nil)
                 Divider()
                 Button(L("Обзор Makefile")) { store.selectedProject?.selection = MakefileProject.overviewTag }
@@ -174,8 +180,8 @@ enum RunCommands {
     }
 
     /// Переходит к следующей или предыдущей ошибке (предупреждению) в выводе панели.
-    static func showDiagnostic(forward: Bool) {
-        if project?.activeRun?.output.selectDiagnostic(forward: forward) != true { NSSound.beep() }
+    static func showDiagnostic(forward: Bool, only severity: Diagnostic.Severity? = nil) {
+        if project?.activeRun?.output.selectDiagnostic(forward: forward, only: severity) != true { NSSound.beep() }
     }
 }
 

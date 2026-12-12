@@ -78,6 +78,8 @@ public struct DiagnosticIndex {
     public private(set) var scannedEnd = 0
     /// Выбранная ошибка для перехода (⌘'), индекс в `items`.
     public private(set) var current: Int?
+    /// Чем шли в последний раз: только ошибками, только предупреждениями или всем подряд (nil).
+    public private(set) var filter: Diagnostic.Severity?
 
     public init() {}
 
@@ -90,6 +92,7 @@ public struct DiagnosticIndex {
         items = []
         scannedEnd = 0
         current = nil
+        filter = nil
     }
 
     /// Из начала вывода убрали `n` символов (ограничение длины): сдвигаем позиции.
@@ -132,15 +135,25 @@ public struct DiagnosticIndex {
         }
     }
 
-    /// Выбирает следующую (forward) или предыдущую ошибку, по кругу. Возвращает false, если ошибок нет.
+    /// Выбирает следующую (forward) или предыдущую строку, по кругу: только ошибки, только предупреждения
+    /// или все подряд (`only` = nil). Возвращает false, если подходящих строк нет.
     @discardableResult
-    public mutating func select(forward: Bool) -> Bool {
-        guard !items.isEmpty else { return false }
-        if let c = current {
-            current = forward ? (c + 1) % items.count : (c - 1 + items.count) % items.count
-        } else {
-            current = forward ? 0 : items.count - 1
-        }
+    public mutating func select(forward: Bool, only severity: Diagnostic.Severity? = nil) -> Bool {
+        func matches(_ d: Diagnostic) -> Bool { severity == nil || d.severity == severity }
+        guard items.contains(where: matches) else { return false }
+        let n = items.count
+        // Без выбранной строки первый шаг вперёд попадает на первую, назад — на последнюю.
+        var i = current ?? (forward ? n - 1 : 0)
+        repeat { i = forward ? (i + 1) % n : (i - 1 + n) % n } while !matches(items[i])
+        current = i
+        filter = severity
         return true
+    }
+
+    /// Номер выбранной строки среди тех, по которым шли (с 1), и их число: «2 из 5».
+    public var position: (index: Int, total: Int)? {
+        guard let current else { return nil }
+        func matches(_ d: Diagnostic) -> Bool { filter == nil || d.severity == filter }
+        return (items[...current].lazy.filter(matches).count, items.lazy.filter(matches).count)
     }
 }

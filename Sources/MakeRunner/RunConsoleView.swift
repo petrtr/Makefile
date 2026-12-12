@@ -209,7 +209,9 @@ struct RunConsoleView: View {
     }
 }
 
-/// Число ошибок и предупреждений в выводе и переход между ними (⌘' / ⇧⌘', как в Xcode).
+/// Число ошибок и предупреждений в выводе и переход между ними.
+/// Щелчок по числу ошибок — только по ошибкам, по числу предупреждений — только по предупреждениям
+/// (с ⇧ — назад); стрелки ˄ ˅ и ⌘' / ⇧⌘' (как в Xcode) — по всем подряд.
 /// Отдельный view: он следит за выводом, а остальная шапка при каждой новой строке не перерисовывается.
 private struct DiagnosticNavigator: View {
     @ObservedObject var output: RunOutput
@@ -218,41 +220,32 @@ private struct DiagnosticNavigator: View {
         let index = output.diagnostics
         if !index.items.isEmpty {
             HStack(spacing: 6) {
-                Button {
-                    output.selectDiagnostic(forward: true)
-                } label: {
-                    HStack(spacing: 6) {
-                        if index.errorCount > 0 {
-                            Label(String(index.errorCount), systemImage: "xmark.octagon.fill")
-                                .foregroundStyle(.red)
-                        }
-                        if index.warningCount > 0 {
-                            Label(String(index.warningCount), systemImage: "exclamationmark.triangle.fill")
-                                .foregroundStyle(.orange)
-                        }
-                        if let current = index.current {
-                            Text(L("%@ из %@", current + 1, index.items.count))
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                    .labelStyle(.titleAndIcon)
-                    .monospacedDigit()
+                if index.errorCount > 0 {
+                    badge(index.errorCount, severity: .error, systemImage: "xmark.octagon.fill", color: .red)
+                        .help(L("Ошибок: %@. Щелчок — к следующей ошибке (⌥⌘'), с ⇧ — к предыдущей", index.errorCount))
                 }
-                .buttonStyle(.borderless)
-                .help(L("Ошибок: %@, предупреждений: %@. Щелчок — к следующей (⌘')",
-                        index.errorCount, index.warningCount))
+                if index.warningCount > 0 {
+                    badge(index.warningCount, severity: .warning, systemImage: "exclamationmark.triangle.fill",
+                          color: .orange)
+                        .help(L("Предупреждений: %@. Щелчок — к следующему, с ⇧ — к предыдущему", index.warningCount))
+                }
+                if let position = index.position {
+                    Text(L("%@ из %@", position.index, position.total))
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                }
 
                 ControlGroup {
                     Button {
                         output.selectDiagnostic(forward: false)
                     } label: {
-                        Label(L("Предыдущая ошибка"), systemImage: "chevron.up")
+                        Label(L("Предыдущая ошибка или предупреждение"), systemImage: "chevron.up")
                     }
                     .help(L("Предыдущая ошибка или предупреждение (⇧⌘')"))
                     Button {
                         output.selectDiagnostic(forward: true)
                     } label: {
-                        Label(L("Следующая ошибка"), systemImage: "chevron.down")
+                        Label(L("Следующая ошибка или предупреждение"), systemImage: "chevron.down")
                     }
                     .help(L("Следующая ошибка или предупреждение (⌘')"))
                 }
@@ -262,6 +255,24 @@ private struct DiagnosticNavigator: View {
             }
             .font(.callout)
         }
+    }
+
+    /// Число ошибок (предупреждений). Щелчок — переход только по ним; выделено, если сейчас идём по ним.
+    private func badge(_ count: Int, severity: Diagnostic.Severity, systemImage: String, color: Color) -> some View {
+        let active = output.diagnostics.current != nil && output.diagnostics.filter == severity
+        return Button {
+            let backward = NSEvent.modifierFlags.contains(.shift)
+            output.selectDiagnostic(forward: !backward, only: severity)
+        } label: {
+            Label(String(count), systemImage: systemImage)
+                .labelStyle(.titleAndIcon)
+                .monospacedDigit()
+                .foregroundStyle(color)
+                .padding(.horizontal, 4)
+                .padding(.vertical, 1)
+                .background(color.opacity(active ? 0.18 : 0), in: RoundedRectangle(cornerRadius: 4))
+        }
+        .buttonStyle(.borderless)
     }
 }
 

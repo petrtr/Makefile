@@ -36,10 +36,11 @@ final class RunOutput: ObservableObject {
     /// Растёт при каждом переходе к ошибке: окно вывода прокручивает к ней, даже если она та же.
     @Published private(set) var revealCount = 0
 
-    /// Переходит к следующей или предыдущей ошибке. false — ошибок нет.
+    /// Переходит к следующей или предыдущей ошибке (`only` — только ошибки или только предупреждения).
+    /// false — подходящих строк нет.
     @discardableResult
-    func selectDiagnostic(forward: Bool) -> Bool {
-        guard diagnostics.select(forward: forward) else { return false }
+    func selectDiagnostic(forward: Bool, only severity: Diagnostic.Severity? = nil) -> Bool {
+        guard diagnostics.select(forward: forward, only: severity) else { return false }
         revealCount += 1
         return true
     }
