@@ -68,8 +68,21 @@ The interface is in English or Russian, following the system language.
 
 Download `MakeRunner-<version>.zip` from [Releases](https://github.com/petrtr/Makefile/releases), unzip it
 and move `MakeRunner.app` to Applications. The app is universal (Apple Silicon and Intel) and needs macOS 13
-or later. Until builds are signed with a Developer ID, macOS asks for confirmation on first launch: open
-**System Settings → Privacy & Security** and click **Open Anyway**. You can also build it yourself with `make install`.
+or later. You can also build it yourself with `make install`.
+
+### Opening the unsigned app
+
+Builds are not yet signed with a Developer ID or notarized by Apple, so on first launch macOS says it
+cannot verify the developer. Confirm it once, in any of these ways:
+
+- **macOS 15 or later:** try to open the app, dismiss the warning, then go to
+  **System Settings → Privacy & Security**, click **Open Anyway** next to the MakeRunner message and confirm.
+- **macOS 13–14:** in Finder, right-click (or Control-click) `MakeRunner.app` → **Open** → **Open**.
+- **Terminal (any version):** remove the quarantine flag from the downloaded app:
+
+  ```sh
+  xattr -dr com.apple.quarantine /Applications/MakeRunner.app
+  ```
 
 ## Build
 
