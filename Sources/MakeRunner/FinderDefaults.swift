@@ -1,4 +1,5 @@
 import AppKit
+import MakeRunnerCore
 import UniformTypeIdentifiers
 
 /// Двойной клик по Makefile в Finder.
