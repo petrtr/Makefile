@@ -23,6 +23,11 @@ public struct RunRequest: Codable, Hashable {
     public var keepGoing: Bool
     /// `-j N`: сколько задач выполнять параллельно; nil или 1 — по одной.
     public var jobs: Int?
+    /// Своя команда оболочки вместо make: `make check 2>&1 | grep error: | tail -30`.
+    /// Выполняется в папке Makefile; цели, переменные и флаги тогда не используются.
+    public var shell: String?
+    /// Название своей команды: подпись запуска в списке и имя файла при сохранении вывода.
+    public var label: String?
 
     public init(targets: [String], variables: [VariableOverride] = [], alwaysMake: Bool = false,
                 keepGoing: Bool = false, jobs: Int? = nil) {
@@ -31,6 +36,22 @@ public struct RunRequest: Codable, Hashable {
         self.alwaysMake = alwaysMake
         self.keepGoing = keepGoing
         self.jobs = jobs
+    }
+
+    /// Запуск своей команды оболочки.
+    public init(shell: String, label: String? = nil) {
+        self.init(targets: [])
+        self.shell = shell
+        self.label = label
+    }
+
+    /// Запуск своей команды, а не make.
+    public var isShell: Bool { shell != nil }
+
+    /// Совпадают ли запуски по существу: те же цели make или та же команда оболочки.
+    /// Параметры не учитываются: идущий `make build` и `make -j4 build` — один и тот же запуск цели.
+    public func sameRun(as other: RunRequest) -> Bool {
+        shell == other.shell && (isShell || targets == other.targets)
     }
 
     public init(target: String) {
@@ -72,12 +93,14 @@ public struct RunRequest: Codable, Hashable {
 
     /// Есть ли что-то кроме самих целей.
     public var hasOptions: Bool {
-        alwaysMake || keepGoing || (jobs ?? 1) > 1 || !effectiveVariables.isEmpty
+        guard !isShell else { return false }
+        return alwaysMake || keepGoing || (jobs ?? 1) > 1 || !effectiveVariables.isEmpty
     }
 
     /// Команда в том виде, как её набрал бы человек: `make -j4 PORT=9000 serve`.
     public var displayCommand: String {
-        (["make"] + makeArguments.map(ShellQuote.quote)).joined(separator: " ")
+        if let shell { return shell }
+        return (["make"] + makeArguments.map(ShellQuote.quote)).joined(separator: " ")
     }
 
     /// Значение переопределённой переменной или nil.
@@ -143,7 +166,7 @@ public struct RunRequest: Codable, Hashable {
     private static let forbiddenInName = CharacterSet(charactersIn: "=:#$(){}\\")
 
     private enum CodingKeys: String, CodingKey {
-        case targets, variables, alwaysMake, keepGoing, jobs
+        case targets, variables, alwaysMake, keepGoing, jobs, shell, label
     }
 
     /// Каждое поле необязательно: новое поле в будущей версии не сделает сохранённые параметры нечитаемыми.
@@ -154,6 +177,8 @@ public struct RunRequest: Codable, Hashable {
         alwaysMake = try c.decodeIfPresent(Bool.self, forKey: .alwaysMake) ?? false
         keepGoing = try c.decodeIfPresent(Bool.self, forKey: .keepGoing) ?? false
         jobs = try c.decodeIfPresent(Int.self, forKey: .jobs)
+        shell = try c.decodeIfPresent(String.self, forKey: .shell)
+        label = try c.decodeIfPresent(String.self, forKey: .label)
     }
 }
 
@@ -260,7 +285,32 @@ public struct RunHistoryEntry: Codable, Hashable, Identifiable {
     }
 }
 
-/// Что приложение помнит об одном Makefile: избранное, последние параметры, история.
+/// Своя команда оболочки, сохранённая для Makefile: `make check 2>&1 | grep error: | tail -30`.
+public struct CustomCommand: Codable, Hashable, Identifiable {
+    public var id: UUID
+    public var name: String
+    public var command: String
+
+    public init(id: UUID = UUID(), name: String, command: String) {
+        self.id = id
+        self.name = name
+        self.command = command
+    }
+
+    /// Название для показа: если пустое — сама команда.
+    public var title: String {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? command.trimmingCharacters(in: .whitespacesAndNewlines) : trimmed
+    }
+
+    /// Есть ли что запускать.
+    public var isRunnable: Bool { !command.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
+    /// Запрос на запуск этой команды.
+    public var request: RunRequest { RunRequest(shell: command, label: title) }
+}
+
+/// Что приложение помнит об одном Makefile: избранное, последние параметры, история, свои команды.
 public struct ProjectMemory: Codable, Equatable {
     public static let historyLimit = 50
 
@@ -272,11 +322,13 @@ public struct ProjectMemory: Codable, Equatable {
     /// Спрашивать ли перед запуском цели — только то, что пользователь поменял сам.
     /// Для остальных целей действует `defaultConfirmation(for:)`.
     public var confirmation: [String: Bool] = [:]
+    /// Свои команды оболочки в порядке добавления.
+    public var customCommands: [CustomCommand] = []
 
     public init() {}
 
     private enum CodingKeys: String, CodingKey {
-        case favorites, lastRequests, history, confirmation
+        case favorites, lastRequests, history, confirmation, customCommands
     }
 
     /// Каждое поле необязательно: данные от старых версий приложения читаются без потерь.
@@ -289,6 +341,8 @@ public struct ProjectMemory: Codable, Equatable {
         history = (try c.decodeIfPresent([Lossy<RunHistoryEntry>].self, forKey: .history) ?? [])
             .compactMap { $0.value?.scrubbed() }
         confirmation = try c.decodeIfPresent([String: Bool].self, forKey: .confirmation) ?? [:]
+        customCommands = (try c.decodeIfPresent([Lossy<CustomCommand>].self, forKey: .customCommands) ?? [])
+            .compactMap(\.value)
     }
 
     /// Цели, которые что-то выкладывают или удаляют: по умолчанию перед ними спрашиваем.

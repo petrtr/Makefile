@@ -231,4 +231,43 @@ final class RunRequestTests: XCTestCase {
         XCTAssertTrue(m.confirmation.isEmpty)
         XCTAssertEqual(try JSONDecoder().decode(ProjectMemory.self, from: Data("{}".utf8)), ProjectMemory())
     }
+
+    // MARK: - Свои команды
+
+    func testShellRequestShowsCommandAsIs() {
+        let r = RunRequest(shell: "make check 2>&1 | tail -30", label: "check")
+        XCTAssertTrue(r.isShell)
+        XCTAssertEqual(r.displayCommand, "make check 2>&1 | tail -30")
+        XCTAssertFalse(r.hasOptions)
+        XCTAssertEqual(r.primaryTarget, "")
+    }
+
+    /// Идущий `make` без целей и своя команда — разные запуски; разные команды — тоже.
+    func testSameRunDistinguishesShellFromMake() {
+        let shell = RunRequest(shell: "ls")
+        XCTAssertFalse(shell.sameRun(as: RunRequest(targets: [])))
+        XCTAssertFalse(RunRequest(targets: []).sameRun(as: shell))
+        XCTAssertFalse(shell.sameRun(as: RunRequest(shell: "pwd")))
+        XCTAssertTrue(shell.sameRun(as: RunRequest(shell: "ls", label: "list")))
+        XCTAssertTrue(RunRequest(target: "build").sameRun(as: RunRequest(targets: ["build"], jobs: 4)))
+    }
+
+    func testShellRequestRoundTrips() throws {
+        let r = RunRequest(shell: "make test | grep FAIL", label: "fails")
+        let decoded = try JSONDecoder().decode(RunRequest.self, from: JSONEncoder().encode(r))
+        XCTAssertEqual(decoded, r)
+    }
+
+    func testCustomCommandsSavedAndOldMemoryReads() throws {
+        var memory = ProjectMemory()
+        memory.customCommands = [CustomCommand(name: "", command: "  make check  ")]
+        let decoded = try JSONDecoder().decode(ProjectMemory.self, from: JSONEncoder().encode(memory))
+        XCTAssertEqual(decoded.customCommands, memory.customCommands)
+        XCTAssertEqual(decoded.customCommands[0].title, "make check")
+        XCTAssertTrue(decoded.customCommands[0].isRunnable)
+        XCTAssertFalse(CustomCommand(name: "x", command: " ").isRunnable)
+
+        let old = try JSONDecoder().decode(ProjectMemory.self, from: Data(#"{"favorites":["build"]}"#.utf8))
+        XCTAssertEqual(old.customCommands, [])
+    }
 }

@@ -43,7 +43,7 @@ final class MakefileProject: ObservableObject, Identifiable {
     /// Ошибка `make -p` (таймаут, синтаксическая ошибка в Makefile).
     @Published private(set) var databaseError: String?
     /// make выберет этот файл сам, и в команде для терминала `-f` не нужен.
-    private var makeChoosesThisFile = false
+    private(set) var makeChoosesThisFile = false
     /// Пользователь разрешил make читать этот файл (см. `AppStore.trust`).
     @Published private(set) var isTrusted: Bool
 
@@ -52,13 +52,25 @@ final class MakefileProject: ObservableObject, Identifiable {
     /// а не остаётся на самом свежем запуске другой цели.
     @Published var selection: String? = MakefileProject.overviewTag {
         didSet {
-            guard selection != oldValue, let name = selection, let run = latestRun(for: name) else { return }
-            activeRunID = run.id
+            guard selection != oldValue, let name = selection else { return }
+            let run: RunSession?
+            if let id = Self.commandID(fromTag: name) {
+                run = customCommand(id: id).flatMap { latestRun(forCommand: $0) }
+            } else {
+                run = latestRun(for: name)
+            }
+            if let run { activeRunID = run.id }
         }
     }
     @Published var search = ""
     /// Особый пункт выбора «Обзор»: имя не может совпасть с целью make.
     nonisolated static let overviewTag = "\u{1}overview"
+    /// Пункт выбора своей команды: `\u{1}cmd:<id>`.
+    nonisolated static func commandTag(_ id: UUID) -> String { "\u{1}cmd:" + id.uuidString }
+    nonisolated static func commandID(fromTag tag: String) -> UUID? {
+        guard tag.hasPrefix("\u{1}cmd:") else { return nil }
+        return UUID(uuidString: String(tag.dropFirst("\u{1}cmd:".count)))
+    }
 
     /// Растёт при каждой перезагрузке: результаты устаревших запусков отбрасываются.
     private var generation = 0
@@ -120,7 +132,12 @@ final class MakefileProject: ObservableObject, Identifiable {
 
     /// Последний запуск цели (идущий или завершённый).
     func latestRun(for target: String) -> RunSession? {
-        runs.first { $0.target == target }
+        runs.first { !$0.request.isShell && $0.target == target }
+    }
+
+    /// Последний запуск своей команды (по тексту команды).
+    func latestRun(forCommand command: CustomCommand) -> RunSession? {
+        runs.first { $0.request.shell == command.command }
     }
 
     /// Запускает цель с её последними параметрами. Если она уже идёт, просто показывает её вывод.
@@ -133,7 +150,7 @@ final class MakefileProject: ObservableObject, Identifiable {
     /// Запускает цели с переменными и флагами из запроса.
     func run(_ request: RunRequest, focusInput: Bool = false, askFirst: Bool = false) {
         // Уже идёт запуск тех же целей — показываем его. `clean build` и `clean` — разные запуски.
-        if let current = runs.first(where: { $0.state.isActive && $0.request.targets == request.targets }) {
+        if let current = runs.first(where: { $0.state.isActive && $0.request.sameRun(as: request) }) {
             activeRunID = current.id
             return
         }
@@ -219,6 +236,51 @@ final class MakefileProject: ObservableObject, Identifiable {
 
     func clearHistory() {
         updateMemory { $0.history.removeAll() }
+    }
+
+    // MARK: - Свои команды
+
+    var customCommands: [CustomCommand] { memory.customCommands }
+
+    func customCommand(id: UUID) -> CustomCommand? {
+        memory.customCommands.first { $0.id == id }
+    }
+
+    /// Добавляет команду и выбирает её в списке.
+    @discardableResult
+    func addCustomCommand(name: String = "", command: String = "make ") -> CustomCommand {
+        let new = CustomCommand(name: name, command: command)
+        updateMemory { $0.customCommands.append(new) }
+        selection = Self.commandTag(new.id)
+        return new
+    }
+
+    func updateCustomCommand(_ command: CustomCommand) {
+        updateMemory { memory in
+            guard let i = memory.customCommands.firstIndex(where: { $0.id == command.id }) else { return }
+            memory.customCommands[i] = command
+        }
+    }
+
+    func deleteCustomCommand(id: UUID) {
+        if selection == Self.commandTag(id) { selection = Self.overviewTag }
+        updateMemory { $0.customCommands.removeAll { $0.id == id } }
+    }
+
+    func runCustomCommand(id: UUID) {
+        guard let command = customCommand(id: id), command.isRunnable else { return NSSound.beep() }
+        run(command.request, focusInput: true)
+    }
+
+    // MARK: - Терминал и Finder
+
+    /// Открывает папку Makefile в Терминале (или в терминале, выбранном в настройках).
+    func openInTerminal() {
+        TerminalLauncher.open(folder)
+    }
+
+    func revealInFinder() {
+        NSWorkspace.shared.activateFileViewerSelecting([url])
     }
 
     private func updateMemory(_ change: (inout ProjectMemory) -> Void) {
@@ -407,11 +469,23 @@ final class MakefileProject: ObservableObject, Identifiable {
 
     /// Команда для терминала, работающая из любой папки.
     func shellCommand(for request: RunRequest) -> String {
+        if let command = request.shell {
+            return "cd " + Self.shellQuote(folder.path) + " && " + command
+        }
         var parts = ["make", "-C", Self.shellQuote(folder.path)]
         if !makeChoosesThisFile {
             parts += ["-f", Self.shellQuote(url.lastPathComponent)]
         }
         parts += request.makeArguments.map(Self.shellQuote)
+        return parts.joined(separator: " ")
+    }
+
+    /// Команда цели с её параметрами для запуска в папке Makefile: `make -j4 build`
+    /// (с `-f файл`, если make сам выберет другой файл).
+    func localCommand(for target: String) -> String {
+        var parts = ["make"]
+        if !makeChoosesThisFile { parts += ["-f", Self.shellQuote(url.lastPathComponent)] }
+        parts += parameters(for: target).makeArguments.map(Self.shellQuote)
         return parts.joined(separator: " ")
     }
 

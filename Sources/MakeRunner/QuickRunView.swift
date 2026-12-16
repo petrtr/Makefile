@@ -19,6 +19,8 @@ struct QuickRunView: View {
         let request: RunRequest
         let title: String
         let subtitle: String?
+        /// Своя команда (а не цель make).
+        var commandID: UUID?
     }
 
     private var items: [Item] {
@@ -41,7 +43,12 @@ struct QuickRunView: View {
         let ordered = words.isEmpty
             ? project.memory.favorites.filter(names.contains) + names.filter { !project.isFavorite($0) }
             : FuzzyMatcher.filter(words[0], names)
-        return ordered.prefix(30).map { name in
+        // Свои команды — первыми: их добавляют как раз для частого запуска.
+        let commands = project.customCommands.filter { $0.isRunnable && $0.matches(words.first ?? "") }.map {
+            Item(id: "cmd:" + $0.id.uuidString, request: $0.request, title: $0.title, subtitle: $0.command,
+                 commandID: $0.id)
+        }
+        return commands + ordered.prefix(30).map { name in
             Item(id: name, request: project.parameters(for: name), title: name,
                  subtitle: project.target(named: name)?.description)
         }
@@ -53,7 +60,7 @@ struct QuickRunView: View {
                 Image(systemName: "play.circle")
                     .foregroundStyle(.secondary)
                     .accessibilityHidden(true)
-                TextField(L("Цель для запуска (несколько — через пробел)"), text: $query)
+                TextField(L("Цель или своя команда (несколько целей — через пробел)"), text: $query)
                     .textFieldStyle(.plain)
                     .font(.title3)
                     .focused($focused)
@@ -150,7 +157,7 @@ struct QuickRunView: View {
         dismiss()
         // Окно закрывается до вопроса о подтверждении, иначе тот окажется под ним.
         DispatchQueue.main.async {
-            project.selection = item.request.primaryTarget
+            project.selection = item.commandID.map(MakefileProject.commandTag) ?? item.request.primaryTarget
             project.run(item.request, focusInput: true)
         }
     }

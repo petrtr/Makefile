@@ -56,6 +56,17 @@ Parameters, history and favorites:
   and show as `•••` in notifications and saved logs;
 - favorite targets at the top of the list.
 
+
+Custom commands and terminal:
+- the "+" button above the target list adds a custom shell command, for example
+  `make check 2>&1 | grep -E "error:|failed|BUILD" | tail -30`. A Makefile's commands are listed under
+  "Custom Commands" at the top of the list and run like targets: double-click, ⌘↩, ⌘K, output in the panel,
+  history, Stop and Run Again. They run in the Makefile's folder with your shell (zsh/bash), as in Terminal.
+  Right-click a target → "Create Custom Command from Target" fills in `make target` with its parameters;
+- "Terminal" in the toolbar, File → Open in Terminal (⌥⌘T) or right-click in the list opens a terminal window
+  in the Makefile's folder. Choose the terminal (Terminal, iTerm, Ghostty, Warp, kitty, WezTerm) in Settings;
+  File → Show in Finder reveals the Makefile itself.
+
 Faster:
 - Quick Run with ⌘K: type part of a target name ("dpl" finds `deploy`), pick with ↑ ↓ and press Enter;
   several names separated by spaces (`clean build`) run together;

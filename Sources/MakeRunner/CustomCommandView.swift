@@ -1,0 +1,242 @@
+import AppKit
+import MakeRunnerCore
+import SwiftUI
+
+/// Карточка своей команды: название, текст команды, запуск.
+/// Команда выполняется в папке Makefile оболочкой пользователя, как если бы её набрали в Терминале:
+/// работают `|`, `2>&1`, `&&`, `grep`, `tail` и всё остальное.
+struct CustomCommandView: View {
+    @ObservedObject var project: MakefileProject
+    let command: CustomCommand
+
+    @State private var name: String
+    @State private var text: String
+    @FocusState private var nameFocused: Bool
+
+    init(project: MakefileProject, command: CustomCommand) {
+        self.project = project
+        self.command = command
+        _name = State(initialValue: command.name)
+        _text = State(initialValue: command.command)
+    }
+
+    /// Команда с правками из полей: запускается именно она, даже если правка ещё не записана.
+    private var edited: CustomCommand {
+        CustomCommand(id: command.id, name: name, command: text)
+    }
+
+    private var run: RunSession? { project.latestRun(forCommand: edited) }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                header
+
+                DetailSection(L("Команда")) {
+                    CommandTextEditor(text: $text)
+                        .padding(6)
+                        .frame(minHeight: 70, maxHeight: 160)
+                        .background(RoundedRectangle(cornerRadius: 6).fill(Color(nsColor: .textBackgroundColor)))
+                        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color(nsColor: .separatorColor)))
+                        .accessibilityLabel(L("Команда"))
+                    Text(L("Выполняется в папке %@ оболочкой %@, как в Терминале: работают конвейеры, перенаправления (2>&1), && и любые программы.", project.folder.path, shellName))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .textSelection(.enabled)
+                    if !project.makeChoosesThisFile && text.contains("make") {
+                        Label(L("make без -f выберет в этой папке другой файл. Чтобы запускать этот, пишите: make -f %@ …", project.url.lastPathComponent),
+                              systemImage: "exclamationmark.triangle.fill")
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+
+                actions
+
+                DetailSection(L("Примеры")) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        ForEach(Self.examples, id: \.self) { example in
+                            Button {
+                                text = example
+                            } label: {
+                                Text(example)
+                                    .font(.system(.callout, design: .monospaced))
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .help(L("Подставить в поле команды"))
+                        }
+                    }
+                }
+            }
+            .padding(24)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .onChange(of: name) { _ in save() }
+        .onChange(of: text) { _ in save() }
+        .onAppear {
+            // Новая команда: сразу можно печатать название.
+            if command.name.isEmpty { nameFocused = true }
+        }
+    }
+
+    private static let examples = [
+        "make check 2>&1 | grep -E \"error:|failed|passed at|Executed|BUILD\" | tail -30",
+        "make test 2>&1 | tail -50",
+        "make clean && make build",
+        "git status --short",
+    ]
+
+    private var shellName: String {
+        URL(fileURLWithPath: RunSession.commandShell(ProcessInfo.processInfo.environment["SHELL"])).lastPathComponent
+    }
+
+    private func save() {
+        project.updateCustomCommand(edited)
+    }
+
+    private func start() {
+        save()
+        project.run(edited.request, focusInput: true)
+    }
+
+    // MARK: Части
+
+    private var header: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            TextField(L("Название команды"), text: $name)
+                .textFieldStyle(.plain)
+                .font(.largeTitle.weight(.semibold))
+                .focused($nameFocused)
+                .accessibilityLabel(L("Название команды"))
+            Spacer()
+            if let run { RunBadge(session: run) }
+        }
+    }
+
+    private var actions: some View {
+        HStack(spacing: 10) {
+            if let run {
+                RunOrStopButton(session: run, canRun: edited.isRunnable, start: start)
+            } else {
+                RunCommandButton(canRun: edited.isRunnable, start: start)
+            }
+
+            Button {
+                let pb = NSPasteboard.general
+                pb.clearContents()
+                pb.setString(project.shellCommand(for: edited.request), forType: .string)
+            } label: {
+                Label(L("Скопировать"), systemImage: "doc.on.doc")
+            }
+            .disabled(!edited.isRunnable)
+            .help(L("Скопировать команду вместе с переходом в папку Makefile"))
+
+            Button {
+                project.openInTerminal()
+            } label: {
+                Label(L("Терминал"), systemImage: "terminal")
+            }
+            .help(L("Открыть Терминал в папке Makefile (⌥⌘T)"))
+
+            Spacer()
+
+            Button(role: .destructive) {
+                project.deleteCustomCommand(id: command.id)
+            } label: {
+                Label(L("Удалить"), systemImage: "trash")
+            }
+            .help(L("Удалить эту команду"))
+        }
+    }
+}
+
+/// «Запустить» или, пока команда идёт, «Стоп». Следит за запуском, чтобы кнопка менялась, когда он кончится.
+private struct RunOrStopButton: View {
+    @ObservedObject var session: RunSession
+    let canRun: Bool
+    let start: () -> Void
+
+    var body: some View {
+        if session.state.isActive {
+            Button {
+                session.stop()
+            } label: {
+                Label(L("Стоп"), systemImage: "stop.fill")
+            }
+            .help(L("Остановить, как Ctrl+C (⌘.)"))
+        } else {
+            RunCommandButton(canRun: canRun, start: start)
+        }
+    }
+}
+
+private struct RunCommandButton: View {
+    let canRun: Bool
+    let start: () -> Void
+
+    var body: some View {
+        Button(action: start) {
+            Label(L("Запустить"), systemImage: "play.fill")
+        }
+        .disabled(!canRun)
+        .help(L("Запустить команду (⌘↩)"))
+    }
+}
+
+/// Своя команда в быстром запуске.
+extension CustomCommand {
+    /// Подходит ли под запрос: по названию или по тексту команды.
+    func matches(_ query: String) -> Bool {
+        query.isEmpty || title.localizedCaseInsensitiveContains(query) || command.localizedCaseInsensitiveContains(query)
+    }
+}
+
+/// Поле для текста команды: моноширинный шрифт и без «умных» кавычек, тире и автозамены —
+/// иначе `"error:"` превратилось бы в `“error:”`, и оболочка поняла бы команду иначе.
+struct CommandTextEditor: NSViewRepresentable {
+    @Binding var text: String
+
+    final class Coordinator: NSObject, NSTextViewDelegate {
+        var text: Binding<String>
+        init(text: Binding<String>) { self.text = text }
+
+        func textDidChange(_ notification: Notification) {
+            guard let view = notification.object as? NSTextView else { return }
+            text.wrappedValue = view.string
+        }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(text: $text) }
+
+    func makeNSView(context: Context) -> NSScrollView {
+        let scroll = NSTextView.scrollableTextView()
+        scroll.drawsBackground = false
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        guard let view = scroll.documentView as? NSTextView else { return scroll }
+        view.delegate = context.coordinator
+        view.font = .monospacedSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
+        view.drawsBackground = false
+        view.isRichText = false
+        view.allowsUndo = true
+        view.isAutomaticQuoteSubstitutionEnabled = false
+        view.isAutomaticDashSubstitutionEnabled = false
+        view.isAutomaticTextReplacementEnabled = false
+        view.isAutomaticSpellingCorrectionEnabled = false
+        view.isContinuousSpellCheckingEnabled = false
+        view.isAutomaticLinkDetectionEnabled = false
+        view.smartInsertDeleteEnabled = false
+        view.string = text
+        return scroll
+    }
+
+    func updateNSView(_ scroll: NSScrollView, context: Context) {
+        context.coordinator.text = $text
+        guard let view = scroll.documentView as? NSTextView, view.string != text else { return }
+        view.string = text
+    }
+}

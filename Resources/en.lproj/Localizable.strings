@@ -77,7 +77,7 @@
 "Доверять и загрузить" = "Trust and Load";
 "Разделитель панели вывода" = "Output panel divider";
 "Запустить цели по очереди, без параметров" = "Run the targets one after another, without parameters";
-"Цель для запуска (несколько — через пробел)" = "Target to run (separate several with spaces)";
+"Цель или своя команда (несколько целей — через пробел)" = "Target to run (separate several with spaces)";
 "Цель для запуска" = "Target to run";
 "Нет подходящих целей" = "No matching targets";
 "↑ ↓ — выбрать, Enter — запустить, щелчок — любую. У одной цели учитываются её параметры." = "↑ ↓ to choose, Enter to run, click any. A single target runs with its parameters.";
@@ -228,3 +228,32 @@
 "Предыдущая ошибка или предупреждение" = "Previous Issue";
 "Следующая ошибка или предупреждение (⌘')" = "Next error or warning (⌘')";
 "Предыдущая ошибка или предупреждение (⇧⌘')" = "Previous error or warning (⇧⌘')";
+
+/* Свои команды и терминал */
+"make без -f выберет в этой папке другой файл. Чтобы запускать этот, пишите: make -f %@ …" = "Without -f, make picks a different file in this folder. To run this one, write: make -f %@ …";
+"Выполняется в папке %@ оболочкой %@, как в Терминале: работают конвейеры, перенаправления (2>&1), && и любые программы." = "Runs in the folder %@ with %@, just like in Terminal: pipes, redirections (2>&1), && and any programs work.";
+"Добавить свою команду" = "Add a custom command";
+"Добавить свою команду: например, make check с отбором строк вывода через grep и tail" = "Add a custom command: for example, make check with its output filtered through grep and tail";
+"Запустить «%@»" = "Run “%@”";
+"Запустить команду (⌘↩)" = "Run the command (⌘↩)";
+"Кнопка «Терминал» на панели инструментов и «Файл → Открыть в Терминале» (⌥⌘T) открывают окно терминала в папке Makefile." = "The Terminal toolbar button and File → Open in Terminal (⌥⌘T) open a terminal window in the Makefile's folder.";
+"Команда" = "Command";
+"Название команды" = "Command name";
+"Не удалось запустить команду: %@" = "Couldn't run the command: %@";
+"Не удалось открыть терминал" = "Couldn't open the terminal";
+"Новая своя команда" = "New Custom Command";
+"Открыть Терминал в папке Makefile (⌥⌘T)" = "Open Terminal in the Makefile's folder (⌥⌘T)";
+"Открыть в Терминале" = "Open in Terminal";
+"Папка: %@\n\n%@\n\nТерминал можно выбрать в настройках (⌘,)." = "Folder: %@\n\n%@\n\nYou can choose the terminal in Settings (⌘,).";
+"Подставить в поле команды" = "Put into the command field";
+"Показать в Finder" = "Show in Finder";
+"Приложение" = "Application";
+"Примеры" = "Examples";
+"Свои команды" = "Custom Commands";
+"Скопировать" = "Copy";
+"Скопировать команду вместе с переходом в папку Makefile" = "Copy the command together with a cd to the Makefile's folder";
+"Создать свою команду на основе цели" = "Create Custom Command from Target";
+"Терминал" = "Terminal";
+"Удалить" = "Delete";
+"Удалить команду" = "Delete Command";
+"Удалить эту команду" = "Delete this command";
