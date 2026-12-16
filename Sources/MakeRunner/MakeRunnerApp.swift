@@ -175,7 +175,7 @@ enum RunCommands {
         }
         guard let project, let name = project.selection, name != MakefileProject.overviewTag,
               project.target(named: name) != nil else { return NSSound.beep() }
-        project.run(name, focusInput: true)
+        project.runTarget(name)
     }
 
     /// Повторяет запуск, показанный в панели вывода, с теми же параметрами.

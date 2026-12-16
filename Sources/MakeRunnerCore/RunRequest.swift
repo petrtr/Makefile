@@ -28,6 +28,9 @@ public struct RunRequest: Codable, Hashable {
     public var shell: String?
     /// Название своей команды: подпись запуска в списке и имя файла при сохранении вывода.
     public var label: String?
+    /// Цель, команду которой дописали перед запуском (`make check` → `make check | tail`): запуск
+    /// показывается у этой цели.
+    public var baseTarget: String?
 
     public init(targets: [String], variables: [VariableOverride] = [], alwaysMake: Bool = false,
                 keepGoing: Bool = false, jobs: Int? = nil) {
@@ -39,10 +42,11 @@ public struct RunRequest: Codable, Hashable {
     }
 
     /// Запуск своей команды оболочки.
-    public init(shell: String, label: String? = nil) {
+    public init(shell: String, label: String? = nil, baseTarget: String? = nil) {
         self.init(targets: [])
         self.shell = shell
         self.label = label
+        self.baseTarget = baseTarget
     }
 
     /// Запуск своей команды, а не make.
@@ -166,7 +170,7 @@ public struct RunRequest: Codable, Hashable {
     private static let forbiddenInName = CharacterSet(charactersIn: "=:#$(){}\\")
 
     private enum CodingKeys: String, CodingKey {
-        case targets, variables, alwaysMake, keepGoing, jobs, shell, label
+        case targets, variables, alwaysMake, keepGoing, jobs, shell, label, baseTarget
     }
 
     /// Каждое поле необязательно: новое поле в будущей версии не сделает сохранённые параметры нечитаемыми.
@@ -179,6 +183,7 @@ public struct RunRequest: Codable, Hashable {
         jobs = try c.decodeIfPresent(Int.self, forKey: .jobs)
         shell = try c.decodeIfPresent(String.self, forKey: .shell)
         label = try c.decodeIfPresent(String.self, forKey: .label)
+        baseTarget = try c.decodeIfPresent(String.self, forKey: .baseTarget)
     }
 }
 

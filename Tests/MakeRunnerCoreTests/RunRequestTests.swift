@@ -253,7 +253,7 @@ final class RunRequestTests: XCTestCase {
     }
 
     func testShellRequestRoundTrips() throws {
-        let r = RunRequest(shell: "make test | grep FAIL", label: "fails")
+        let r = RunRequest(shell: "make test | grep FAIL", label: "test", baseTarget: "test")
         let decoded = try JSONDecoder().decode(RunRequest.self, from: JSONEncoder().encode(r))
         XCTAssertEqual(decoded, r)
     }

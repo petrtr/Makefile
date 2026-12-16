@@ -10,20 +10,22 @@ struct CustomCommandView: View {
     let command: CustomCommand
 
     @State private var name: String
-    @State private var text: String
     @FocusState private var nameFocused: Bool
 
     init(project: MakefileProject, command: CustomCommand) {
         self.project = project
         self.command = command
         _name = State(initialValue: command.name)
-        _text = State(initialValue: command.command)
     }
 
-    /// Команда с правками из полей: запускается именно она, даже если правка ещё не записана.
+    private var key: String { MakefileProject.commandTag(command.id) }
+
+    /// Команда с несохранённой правкой: запускается именно она.
     private var edited: CustomCommand {
-        CustomCommand(id: command.id, name: name, command: text)
+        CustomCommand(id: command.id, name: name, command: project.draft(for: key) ?? command.command)
     }
+
+    private var isModified: Bool { project.draft(for: key) != nil }
 
     private var run: RunSession? { project.latestRun(forCommand: edited) }
 
@@ -33,18 +35,14 @@ struct CustomCommandView: View {
                 header
 
                 DetailSection(L("Команда")) {
-                    CommandTextEditor(text: $text)
-                        .padding(6)
-                        .frame(minHeight: 70, maxHeight: 160)
-                        .background(RoundedRectangle(cornerRadius: 6).fill(Color(nsColor: .textBackgroundColor)))
-                        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color(nsColor: .separatorColor)))
-                        .accessibilityLabel(L("Команда"))
+                    CommandDraftEditor(project: project, key: key, original: command.command,
+                                       modifiedNote: L("Изменено и не сохранено: запустится эта версия. Сохраните или верните сохранённую."))
                     Text(L("Выполняется в папке %@ оболочкой %@, как в Терминале: работают конвейеры, перенаправления (2>&1), && и любые программы.", project.folder.path, shellName))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                         .textSelection(.enabled)
-                    if !project.makeChoosesThisFile && text.contains("make") {
+                    if !project.makeChoosesThisFile && edited.command.contains("make") {
                         Label(L("make без -f выберет в этой папке другой файл. Чтобы запускать этот, пишите: make -f %@ …", project.url.lastPathComponent),
                               systemImage: "exclamationmark.triangle.fill")
                             .font(.caption)
@@ -59,7 +57,7 @@ struct CustomCommandView: View {
                     VStack(alignment: .leading, spacing: 4) {
                         ForEach(Self.examples, id: \.self) { example in
                             Button {
-                                text = example
+                                project.setDraft(example, for: key, original: command.command)
                             } label: {
                                 Text(example)
                                     .font(.system(.callout, design: .monospaced))
@@ -75,8 +73,12 @@ struct CustomCommandView: View {
             .padding(24)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .onChange(of: name) { _ in save() }
-        .onChange(of: text) { _ in save() }
+        // Название сохраняется сразу, текст команды — только кнопкой «Сохранить».
+        .onChange(of: name) { _ in
+            guard var saved = project.customCommand(id: command.id) else { return }
+            saved.name = name
+            project.updateCustomCommand(saved)
+        }
         .onAppear {
             // Новая команда: сразу можно печатать название.
             if command.name.isEmpty { nameFocused = true }
@@ -94,12 +96,7 @@ struct CustomCommandView: View {
         URL(fileURLWithPath: RunSession.commandShell(ProcessInfo.processInfo.environment["SHELL"])).lastPathComponent
     }
 
-    private func save() {
-        project.updateCustomCommand(edited)
-    }
-
     private func start() {
-        save()
         project.run(edited.request, focusInput: true)
     }
 
@@ -123,6 +120,25 @@ struct CustomCommandView: View {
                 RunOrStopButton(session: run, canRun: edited.isRunnable, start: start)
             } else {
                 RunCommandButton(canRun: edited.isRunnable, start: start)
+            }
+
+            if isModified {
+                Button {
+                    project.saveDraft(ofCommand: command.id)
+                } label: {
+                    Label(L("Сохранить"), systemImage: "square.and.arrow.down")
+                }
+                .disabled(!edited.isRunnable)
+                .help(L("Сохранить изменённую команду вместо прежней"))
+                Button {
+                    let text = edited.command
+                    project.setDraft(nil, for: key, original: command.command)
+                    project.addCustomCommand(name: L("%@ (копия)", command.title), command: text)
+                } label: {
+                    Label(L("Сохранить как новую"), systemImage: "plus.square.on.square")
+                }
+                .disabled(!edited.isRunnable)
+                .help(L("Сохранить изменённую команду отдельной командой, а эту оставить как была"))
             }
 
             Button {
@@ -150,6 +166,59 @@ struct CustomCommandView: View {
                 Label(L("Удалить"), systemImage: "trash")
             }
             .help(L("Удалить эту команду"))
+        }
+    }
+}
+
+/// Поле команды с черновиком: правка не сохраняется сама, поле и пометка показывают, что команда
+/// отличается от исходной, «Вернуть» возвращает исходную.
+struct CommandDraftEditor: View {
+    @ObservedObject var project: MakefileProject
+    /// Ключ черновика: имя цели или `commandTag` своей команды.
+    let key: String
+    let original: String
+    let modifiedNote: String
+
+    private var text: Binding<String> {
+        Binding(get: { project.draft(for: key) ?? original },
+                set: { project.setDraft($0, for: key, original: original) })
+    }
+
+    var body: some View {
+        let current = project.draft(for: key) ?? original
+        let modified = current != original
+        let lines = max(1, current.components(separatedBy: "\n").count)
+        VStack(alignment: .leading, spacing: 6) {
+            CommandTextEditor(text: text)
+                .padding(6)
+                .frame(height: min(160, CGFloat(lines) * 18 + 16))
+                .background(RoundedRectangle(cornerRadius: 6)
+                    .fill(modified ? Color.orange.opacity(0.08) : Color(nsColor: .textBackgroundColor)))
+                .overlay(RoundedRectangle(cornerRadius: 6)
+                    .strokeBorder(modified ? Color.orange : Color(nsColor: .separatorColor), lineWidth: modified ? 2 : 1))
+                .accessibilityLabel(L("Команда"))
+            if modified {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Label(modifiedNote, systemImage: "pencil.circle.fill")
+                        .foregroundStyle(.orange)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 8)
+                    Button {
+                        project.setDraft(nil, for: key, original: original)
+                    } label: {
+                        Label(L("Вернуть"), systemImage: "arrow.uturn.backward")
+                    }
+                    .controlSize(.small)
+                    .help(L("Вернуть исходную команду: %@", original))
+                }
+                .font(.caption)
+                Text(L("Исходная: %@", original))
+                    .font(.system(.caption, design: .monospaced))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+                    .truncationMode(.middle)
+                    .textSelection(.enabled)
+            }
         }
     }
 }

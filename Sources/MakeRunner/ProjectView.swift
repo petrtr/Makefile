@@ -167,7 +167,8 @@ struct ProjectView: View {
             if !filteredCommands.isEmpty {
                 Section(L("Свои команды")) {
                     ForEach(filteredCommands) { command in
-                        CustomCommandRow(command: command, run: project.latestRun(forCommand: command))
+                        CustomCommandRow(command: command, run: project.latestRun(forCommand: command),
+                                         isEdited: project.draft(for: MakefileProject.commandTag(command.id)) != nil)
                             .tag(MakefileProject.commandTag(command.id))
                     }
                 }
@@ -197,7 +198,7 @@ struct ProjectView: View {
                 Divider()
                 Button(L("Удалить команду")) { project.deleteCustomCommand(id: id) }
             } else if let name = names.first, name != Self.overviewTag {
-                Button(L("Запустить %@", name)) { project.run(name, focusInput: true) }
+                Button(L("Запустить %@", name)) { project.runTarget(name) }
                 if let run = project.latestRun(for: name), run.state.isActive {
                     Button(L("Остановить")) { run.stop() }
                 }
@@ -225,7 +226,7 @@ struct ProjectView: View {
             // Свои команды пользователь написал сам: запускаются без вопроса.
             names.compactMap(MakefileProject.commandID(fromTag:)).forEach { project.runCustomCommand(id: $0) }
             names.filter { $0 != Self.overviewTag && MakefileProject.commandID(fromTag: $0) == nil }.sorted()
-                .forEach { project.run($0, focusInput: true, askFirst: viaKeyboard) }
+                .forEach { project.runTarget($0, askFirst: viaKeyboard) }
         }
         .overlay {
             if project.isLoading && project.targets.isEmpty {
@@ -250,7 +251,8 @@ struct ProjectView: View {
         TargetRow(target: target, isDefault: target.name == project.defaultGoal,
                   isFavorite: project.isFavorite(target.name),
                   parameters: project.parameters(for: target.name),
-                  run: project.latestRun(for: target.name))
+                  run: project.latestRun(for: target.name),
+                  isEdited: project.draft(for: target.name) != nil)
             .tag(target.name)
     }
 }
@@ -259,6 +261,7 @@ struct ProjectView: View {
 struct CustomCommandRow: View {
     let command: CustomCommand
     var run: RunSession?
+    var isEdited = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
@@ -270,6 +273,7 @@ struct CustomCommandRow: View {
                 Text(command.title)
                     .font(.body.weight(.medium))
                     .lineLimit(1)
+                if isEdited { EditedMark() }
                 Spacer(minLength: 0)
                 if let run { RunBadge(session: run) }
             }
@@ -285,12 +289,24 @@ struct CustomCommandRow: View {
     }
 }
 
+/// Пометка в списке: команда изменена и не сохранена.
+struct EditedMark: View {
+    var body: some View {
+        Image(systemName: "pencil.circle.fill")
+            .font(.caption2)
+            .foregroundStyle(.orange)
+            .help(L("Команда изменена и не сохранена"))
+            .accessibilityLabel(L("Изменена"))
+    }
+}
+
 struct TargetRow: View {
     let target: MakeTarget
     let isDefault: Bool
     var isFavorite = false
     var parameters: RunRequest?
     var run: RunSession?
+    var isEdited = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
@@ -317,6 +333,7 @@ struct TargetRow: View {
                         .foregroundStyle(.yellow.opacity(0.7))
                         .accessibilityLabel(L("В избранном"))
                 }
+                if isEdited { EditedMark() }
                 if let parameters, parameters.hasOptions {
                     Image(systemName: "slider.horizontal.3")
                         .font(.caption2)

@@ -132,7 +132,7 @@ final class MakefileProject: ObservableObject, Identifiable {
 
     /// Последний запуск цели (идущий или завершённый).
     func latestRun(for target: String) -> RunSession? {
-        runs.first { !$0.request.isShell && $0.target == target }
+        runs.first { $0.request.isShell ? $0.request.baseTarget == target : $0.target == target }
     }
 
     /// Последний запуск своей команды (по тексту команды).
@@ -154,10 +154,13 @@ final class MakefileProject: ObservableObject, Identifiable {
             activeRunID = current.id
             return
         }
-        if askFirst || request.targets.contains(where: memory.needsConfirmation) {
+        // Изменённая команда цели вроде `deploy` тоже спрашивает подтверждение.
+        let risky = request.targets.contains(where: memory.needsConfirmation)
+            || request.baseTarget.map(memory.needsConfirmation) == true
+        if askFirst || risky {
             let alert = NSAlert()
             alert.messageText = L("Запустить %@?", request.displayCommand)
-            alert.informativeText = request.targets.contains(where: memory.needsConfirmation)
+            alert.informativeText = risky
                 ? L("Для этой цели включено подтверждение перед запуском. Его можно выключить в параметрах запуска цели.")
                 : L("Enter в списке целей запускает выбранную цель.")
             alert.addButton(withTitle: L("Запустить"))
@@ -238,6 +241,43 @@ final class MakefileProject: ObservableObject, Identifiable {
         updateMemory { $0.history.removeAll() }
     }
 
+    // MARK: - Черновики команд
+
+    /// Изменённый, но не сохранённый текст команды: по имени цели или по `commandTag` своей команды.
+    /// Живёт, пока открыт файл: можно дописать параметры, запустить и не сохранять.
+    @Published private(set) var commandDrafts: [String: String] = [:]
+
+    func draft(for key: String) -> String? { commandDrafts[key] }
+
+    /// Запоминает правку; текст, совпадающий с исходным, правкой не считается.
+    func setDraft(_ text: String?, for key: String, original: String) {
+        let value = text == original ? nil : text
+        if commandDrafts[key] != value { commandDrafts[key] = value }
+    }
+
+    /// Запуск цели с учётом правки: изменённая команда или обычный запуск цели.
+    func runTarget(_ name: String, focusInput: Bool = true, askFirst: Bool = false) {
+        if let draft = commandDrafts[name], !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            run(RunRequest(shell: draft, label: name, baseTarget: name), focusInput: focusInput, askFirst: askFirst)
+        } else {
+            run(name, focusInput: focusInput, askFirst: askFirst)
+        }
+    }
+
+    /// Своя команда с несохранённой правкой (если есть).
+    func editedCommand(id: UUID) -> CustomCommand? {
+        guard var command = customCommand(id: id) else { return nil }
+        if let draft = commandDrafts[Self.commandTag(id)] { command.command = draft }
+        return command
+    }
+
+    /// Сохраняет правку своей команды.
+    func saveDraft(ofCommand id: UUID) {
+        guard let edited = editedCommand(id: id) else { return }
+        commandDrafts[Self.commandTag(id)] = nil
+        updateCustomCommand(edited)
+    }
+
     // MARK: - Свои команды
 
     var customCommands: [CustomCommand] { memory.customCommands }
@@ -264,11 +304,12 @@ final class MakefileProject: ObservableObject, Identifiable {
 
     func deleteCustomCommand(id: UUID) {
         if selection == Self.commandTag(id) { selection = Self.overviewTag }
+        commandDrafts[Self.commandTag(id)] = nil
         updateMemory { $0.customCommands.removeAll { $0.id == id } }
     }
 
     func runCustomCommand(id: UUID) {
-        guard let command = customCommand(id: id), command.isRunnable else { return NSSound.beep() }
+        guard let command = editedCommand(id: id), command.isRunnable else { return NSSound.beep() }
         run(command.request, focusInput: true)
     }
 

@@ -63,6 +63,10 @@ Custom commands and terminal:
   "Custom Commands" at the top of the list and run like targets: double-click, ⌘↩, ⌘K, output in the panel,
   history, Stop and Run Again. They run in the Makefile's folder with your shell (zsh/bash), as in Terminal.
   Right-click a target → "Create Custom Command from Target" fills in `make target` with its parameters;
+- the target card has a "Command Line": append anything to `make target` (`2>&1 | tail -30`) and run it without
+  saving. An edited command is highlighted in orange (and marked ✎ in the list), "Revert" restores the original,
+  "Save as Custom Command" adds it to Custom Commands. In a custom command, text edits are a draft too:
+  "Save", "Save as New" or "Revert";
 - "Terminal" in the toolbar, File → Open in Terminal (⌥⌘T) or right-click in the list opens a terminal window
   in the Makefile's folder. Choose the terminal (Terminal, iTerm, Ghostty, Warp, kitty, WezTerm) in Settings;
   File → Show in Finder reveals the Makefile itself.
