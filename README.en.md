@@ -39,7 +39,7 @@ Run:
 - if make has exited but background processes it started are still running, the panel offers to stop them;
 - quitting the app or closing a file with commands running asks first; on quit the commands get SIGTERM,
   and whatever is still running after 3 seconds is killed;
-- find in output (⌘F), copy, save to a file, or clear the output; past runs are in the panel's menu;
+- find in output (⌘F), copy the whole output with one button, save it to a file, or clear it; past runs are in the panel's menu;
 - a notification when a long run (10 s or more) finishes while you are in another app, and the number of
   running commands on the Dock icon;
 - open Makefiles and the output panel height are restored on the next launch; with several files open,
