@@ -34,7 +34,11 @@ struct ProjectView: View {
             GeometryReader { geometry in
                 VStack(spacing: 0) {
                     Group {
-                        if let name = selection, name != Self.overviewTag, let target = project.target(named: name) {
+                        if let id = selection.flatMap(MakefileProject.commandID(fromTag:)),
+                           let command = project.customCommand(id: id) {
+                            CustomCommandView(project: project, command: command)
+                                .id(id)
+                        } else if let name = selection, name != Self.overviewTag, let target = project.target(named: name) {
                             // Своё состояние у каждой цели: набранная, но не добавленная переменная не переезжает.
                             TargetDetailView(project: project, target: target) { project.selection = $0 }
                                 .id(target.name)
@@ -130,6 +134,18 @@ struct ProjectView: View {
                 .accessibilityLabel(L("Список целей может быть неполным"))
             }
             Button {
+                project.addCustomCommand()
+            } label: {
+                Image(systemName: "plus")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(Color.secondary)
+                    .frame(width: 22, height: 22)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(L("Добавить свою команду: например, make check с отбором строк вывода через grep и tail"))
+            .accessibilityLabel(L("Добавить свою команду"))
+            Button {
                 project.selection = Self.overviewTag
             } label: {
                 Image(systemName: selection == Self.overviewTag ? "info.circle.fill" : "info.circle")
@@ -148,6 +164,15 @@ struct ProjectView: View {
 
     private var targetList: some View {
         List(selection: $project.selection) {
+            if !filteredCommands.isEmpty {
+                Section(L("Свои команды")) {
+                    ForEach(filteredCommands) { command in
+                        CustomCommandRow(command: command, run: project.latestRun(forCommand: command),
+                                         isEdited: project.draft(for: MakefileProject.commandTag(command.id)) != nil)
+                            .tag(MakefileProject.commandTag(command.id))
+                    }
+                }
+            }
             ForEach(groups) { group in
                 Section(group.title) {
                     ForEach(group.targets) { row($0) }
@@ -156,8 +181,24 @@ struct ProjectView: View {
         }
         // Двойной клик или Enter по цели — запуск; правый клик — меню.
         .contextMenu(forSelectionType: String.self) { names in
-            if let name = names.first, name != Self.overviewTag {
-                Button(L("Запустить %@", name)) { project.run(name, focusInput: true) }
+            if let id = names.first.flatMap(MakefileProject.commandID(fromTag:)),
+               let command = project.customCommand(id: id) {
+                Button(L("Запустить «%@»", command.title)) { project.runCustomCommand(id: id) }
+                    .disabled(!command.isRunnable)
+                if let run = project.latestRun(forCommand: command), run.state.isActive {
+                    Button(L("Остановить")) { run.stop() }
+                }
+                Divider()
+                Button(L("Скопировать команду")) {
+                    let pb = NSPasteboard.general
+                    pb.clearContents()
+                    pb.setString(project.shellCommand(for: command.request), forType: .string)
+                }
+                Button(L("Открыть в Терминале")) { project.openInTerminal() }
+                Divider()
+                Button(L("Удалить команду")) { project.deleteCustomCommand(id: id) }
+            } else if let name = names.first, name != Self.overviewTag {
+                Button(L("Запустить %@", name)) { project.runTarget(name) }
                 if let run = project.latestRun(for: name), run.state.isActive {
                     Button(L("Остановить")) { run.stop() }
                 }
@@ -170,21 +211,39 @@ struct ProjectView: View {
                     pb.clearContents()
                     pb.setString(project.shellCommand(for: name), forType: .string)
                 }
+                Button(L("Создать свою команду на основе цели")) {
+                    project.addCustomCommand(name: name, command: project.localCommand(for: name))
+                }
+                Divider()
+                Button(L("Открыть в Терминале")) { project.openInTerminal() }
+            } else if names.isEmpty {
+                Button(L("Добавить свою команду")) { project.addCustomCommand() }
+                Button(L("Открыть в Терминале")) { project.openInTerminal() }
             }
         } primaryAction: { names in
             // Двойной клик запускает сразу. Enter легко нажать случайно — спрашиваем.
             let viaKeyboard = NSApp.currentEvent?.type == .keyDown
-            names.filter { $0 != Self.overviewTag }.sorted()
-                .forEach { project.run($0, focusInput: true, askFirst: viaKeyboard) }
+            // Свои команды пользователь написал сам: запускаются без вопроса.
+            names.compactMap(MakefileProject.commandID(fromTag:)).forEach { project.runCustomCommand(id: $0) }
+            names.filter { $0 != Self.overviewTag && MakefileProject.commandID(fromTag: $0) == nil }.sorted()
+                .forEach { project.runTarget($0, askFirst: viaKeyboard) }
         }
         .overlay {
             if project.isLoading && project.targets.isEmpty {
                 ProgressView()
             } else if let error = project.loadError, project.targets.isEmpty {
                 Text(error).foregroundStyle(.red).padding()
-            } else if project.targets.isEmpty {
+            } else if project.targets.isEmpty && project.customCommands.isEmpty {
                 Text(L("Цели не найдены")).foregroundStyle(.secondary)
             }
+        }
+    }
+
+    /// Свои команды, подходящие под поиск (по названию или тексту команды).
+    private var filteredCommands: [CustomCommand] {
+        guard !search.isEmpty else { return project.customCommands }
+        return project.customCommands.filter {
+            $0.title.localizedCaseInsensitiveContains(search) || $0.command.localizedCaseInsensitiveContains(search)
         }
     }
 
@@ -192,8 +251,52 @@ struct ProjectView: View {
         TargetRow(target: target, isDefault: target.name == project.defaultGoal,
                   isFavorite: project.isFavorite(target.name),
                   parameters: project.parameters(for: target.name),
-                  run: project.latestRun(for: target.name))
+                  run: project.latestRun(for: target.name),
+                  isEdited: project.draft(for: target.name) != nil)
             .tag(target.name)
+    }
+}
+
+/// Строка своей команды в списке: название и сама команда.
+struct CustomCommandRow: View {
+    let command: CustomCommand
+    var run: RunSession?
+    var isEdited = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 6) {
+                Image(systemName: "terminal")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+                Text(command.title)
+                    .font(.body.weight(.medium))
+                    .lineLimit(1)
+                if isEdited { EditedMark() }
+                Spacer(minLength: 0)
+                if let run { RunBadge(session: run) }
+            }
+            if !command.name.trimmingCharacters(in: .whitespaces).isEmpty {
+                Text(command.command)
+                    .font(.system(.caption, design: .monospaced))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+        }
+        .padding(.vertical, 2)
+    }
+}
+
+/// Пометка в списке: команда изменена и не сохранена.
+struct EditedMark: View {
+    var body: some View {
+        Image(systemName: "pencil.circle.fill")
+            .font(.caption2)
+            .foregroundStyle(.orange)
+            .help(L("Команда изменена и не сохранена"))
+            .accessibilityLabel(L("Изменена"))
     }
 }
 
@@ -203,6 +306,7 @@ struct TargetRow: View {
     var isFavorite = false
     var parameters: RunRequest?
     var run: RunSession?
+    var isEdited = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
@@ -229,6 +333,7 @@ struct TargetRow: View {
                         .foregroundStyle(.yellow.opacity(0.7))
                         .accessibilityLabel(L("В избранном"))
                 }
+                if isEdited { EditedMark() }
                 if let parameters, parameters.hasOptions {
                     Image(systemName: "slider.horizontal.3")
                         .font(.caption2)

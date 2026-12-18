@@ -76,9 +76,58 @@ enum EditorLauncher {
     }
 }
 
+/// Открытие папки в терминале: Терминал macOS или другой, выбранный в настройках.
+enum TerminalLauncher {
+    /// Ключ настройки: bundle id приложения терминала.
+    static let appKey = "terminalApp"
+    static let defaultApp = "com.apple.Terminal"
+
+    struct App: Hashable, Identifiable {
+        let id: String
+        let name: String
+    }
+
+    /// Терминалы, которые открывают окно в папке, если передать им папку (`open -a iTerm папка`).
+    static let known: [App] = [
+        App(id: "com.apple.Terminal", name: "Terminal"),
+        App(id: "com.googlecode.iterm2", name: "iTerm"),
+        App(id: "com.mitchellh.ghostty", name: "Ghostty"),
+        App(id: "dev.warp.Warp-Stable", name: "Warp"),
+        App(id: "net.kovidgoyal.kitty", name: "kitty"),
+        App(id: "com.github.wez.wezterm", name: "WezTerm"),
+    ]
+
+    /// Установленные из известных терминалов (Терминал macOS есть всегда).
+    static var installed: [App] {
+        known.filter { $0.id == defaultApp || NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0.id) != nil }
+    }
+
+    @MainActor
+    static func open(_ folder: URL) {
+        let chosen = UserDefaults.standard.string(forKey: appKey) ?? defaultApp
+        let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: chosen)
+            ?? NSWorkspace.shared.urlForApplication(withBundleIdentifier: defaultApp)
+        guard let app else { return NSSound.beep() }
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.activates = true
+        NSWorkspace.shared.open([folder], withApplicationAt: app, configuration: configuration) { _, error in
+            guard let error else { return }
+            let message = error.localizedDescription
+            Task { @MainActor in
+                let alert = NSAlert()
+                alert.alertStyle = .warning
+                alert.messageText = L("Не удалось открыть терминал")
+                alert.informativeText = L("Папка: %@\n\n%@\n\nТерминал можно выбрать в настройках (⌘,).", folder.path, message)
+                alert.runModal()
+            }
+        }
+    }
+}
+
 /// Окно настроек (⌘,).
 struct SettingsView: View {
     @AppStorage(EditorLauncher.commandKey) private var editorCommand = ""
+    @AppStorage(TerminalLauncher.appKey) private var terminalApp = TerminalLauncher.defaultApp
     @ObservedObject private var store = AppStore.shared
     /// Откуда взято окружение команд; nil — ещё читается.
     @State private var environmentSource: ShellEnvironment.Source?
@@ -99,6 +148,20 @@ struct SettingsView: View {
                     .fixedSize(horizontal: false, vertical: true)
             } header: {
                 Text(L("Открывать Makefile в редакторе"))
+            }
+
+            Section {
+                Picker(L("Приложение"), selection: $terminalApp) {
+                    ForEach(TerminalLauncher.installed) { app in
+                        Text(app.name).tag(app.id)
+                    }
+                }
+                Text(L("Кнопка «Терминал» на панели инструментов и «Файл → Открыть в Терминале» (⌥⌘T) открывают окно терминала в папке Makefile."))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            } header: {
+                Text(L("Терминал"))
             }
 
             Section {

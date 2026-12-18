@@ -148,7 +148,9 @@ struct RunConsoleView: View {
         let formatter = DateFormatter()
         formatter.dateFormat = "yyyy-MM-dd HH-mm-ss"
         let stamp = formatter.string(from: session.startedAt)
-        panel.nameFieldStringValue = "\(session.title) \(stamp).log"
+        // В названии своей команды могут быть «/» и «:» — в имени файла они недопустимы.
+        let name = session.title.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
+        panel.nameFieldStringValue = "\(name.prefix(60)) \(stamp).log"
         panel.directoryURL = project.folder
         guard panel.runModal() == .OK, let url = panel.url else { return }
         let header = "$ \(session.redactedCommandLine)\n# \(project.url.path)\n\n"

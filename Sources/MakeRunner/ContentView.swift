@@ -31,6 +31,10 @@ struct ContentView: View {
                 }
                 .help(L("Открыть Makefile (⌘O)"))
                 if let p = store.selectedProject {
+                    Button { p.openInTerminal() } label: {
+                        Label(L("Терминал"), systemImage: "terminal")
+                    }
+                    .help(L("Открыть Терминал в папке Makefile (⌥⌘T)"))
                     Button { Task { await p.reload() } } label: {
                         Label(L("Перечитать"), systemImage: "arrow.clockwise")
                     }

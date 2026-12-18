@@ -22,6 +22,10 @@ struct TargetDetailView: View {
                 header
                 descriptionBlock
 
+                DetailSection(L("Командная строка")) {
+                    commandLine
+                }
+
                 if !target.dependencies.isEmpty {
                     DetailSection(L("Сначала выполнит")) {
                         dependencies
@@ -98,6 +102,39 @@ struct TargetDetailView: View {
             }
             .help(target.line.map { L("Открыть %@ в редакторе на строке %@", target.sourceFile ?? project.url.lastPathComponent, $0) }
                   ?? L("Открыть %@ в редакторе", target.sourceFile ?? project.url.lastPathComponent))
+        }
+    }
+
+    /// Команда цели, которую можно дописать (`| tail -30`) и запустить, не меняя Makefile и параметры.
+    @ViewBuilder
+    private var commandLine: some View {
+        let original = project.localCommand(for: target.name)
+        let draft = project.draft(for: target.name)
+        CommandDraftEditor(project: project, key: target.name, original: original,
+                           modifiedNote: L("Изменено: «Запустить» выполнит эту команду, а не цель. Правка не сохраняется."))
+        if let draft {
+            HStack(spacing: 10) {
+                Button {
+                    project.runTarget(target.name)
+                } label: {
+                    Label(L("Запустить изменённую"), systemImage: "play.fill")
+                }
+                .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .help(L("Запустить %@ (⌘↩)", draft))
+                Button {
+                    project.setDraft(nil, for: target.name, original: original)
+                    project.addCustomCommand(name: target.name, command: draft)
+                } label: {
+                    Label(L("Сохранить как свою команду"), systemImage: "plus.square.on.square")
+                }
+                .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .help(L("Добавить в «Свои команды», чтобы запускать её и дальше"))
+            }
+        } else {
+            Text(L("Команду можно дописать прямо здесь (например, 2>&1 и фильтр через grep или tail) и запустить. Цель и её параметры при этом не меняются."))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -280,12 +317,12 @@ private struct RunButton: View {
 
     private var startButton: some View {
         Button {
-            project.run(target, focusInput: true)
+            project.runTarget(target)
         } label: {
             Label(L("Запустить"), systemImage: "play.fill")
         }
         .buttonStyle(.borderedProminent)
-        .help(L("Запустить %@ (⌘↩)", project.parameters(for: target).displayCommand))
+        .help(L("Запустить %@ (⌘↩)", project.draft(for: target) ?? project.parameters(for: target).displayCommand))
     }
 
     private struct Inner: View {
@@ -305,12 +342,12 @@ private struct RunButton: View {
                 .help(L("Остановить, как Ctrl+C"))
             } else {
                 Button {
-                    project.run(target, focusInput: true)
+                    project.runTarget(target)
                 } label: {
                     Label(L("Запустить"), systemImage: "play.fill")
                 }
                 .buttonStyle(.borderedProminent)
-                .help(L("Запустить %@ (⌘↩)", project.parameters(for: target).displayCommand))
+                .help(L("Запустить %@ (⌘↩)", project.draft(for: target) ?? project.parameters(for: target).displayCommand))
             }
         }
     }

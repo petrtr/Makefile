@@ -189,7 +189,10 @@ final class RunSession: ObservableObject, Identifiable, @unchecked Sendable {
     /// Главная цель запуска.
     var target: String { request.primaryTarget }
     /// Подпись запуска: все цели (`clean build`); без целей — `make`.
-    var title: String { request.targets.isEmpty ? "make" : request.targets.joined(separator: " ") }
+    var title: String {
+        if request.isShell { return request.label ?? request.displayCommand }
+        return request.targets.isEmpty ? "make" : request.targets.joined(separator: " ")
+    }
     let makefile: URL
     let startedAt = Date()
     /// Ширина терминала в символах. Окно вывода меняет её через `resize` и до появления процесса:
@@ -280,15 +283,28 @@ final class RunSession: ObservableObject, Identifiable, @unchecked Sendable {
 
         let pty: PTYProcess
         do {
-            // `env` находит make по PATH из окружения пользователя.
-            pty = try PTYProcess(
-                executable: "/usr/bin/env",
-                arguments: ["env", "make", "-f", makefile.lastPathComponent] + request.makeArguments,
-                environment: env,
-                directory: directory,
-                columns: columns, rows: Self.terminalRows)
+            if let command = request.shell {
+                // Своя команда — в оболочке пользователя, как если бы её набрали в Терминале в этой папке.
+                let shell = Self.commandShell(env["SHELL"])
+                pty = try PTYProcess(
+                    executable: shell,
+                    arguments: [shell, "-c", command],
+                    environment: env,
+                    directory: directory,
+                    columns: columns, rows: Self.terminalRows)
+            } else {
+                // `env` находит make по PATH из окружения пользователя.
+                pty = try PTYProcess(
+                    executable: "/usr/bin/env",
+                    arguments: ["env", "make", "-f", makefile.lastPathComponent] + request.makeArguments,
+                    environment: env,
+                    directory: directory,
+                    columns: columns, rows: Self.terminalRows)
+            }
         } catch {
-            finish(.failed(L("Не удалось запустить make: %@", error.localizedDescription)))
+            finish(.failed(request.isShell
+                ? L("Не удалось запустить команду: %@", error.localizedDescription)
+                : L("Не удалось запустить make: %@", error.localizedDescription)))
             return
         }
 
@@ -305,6 +321,17 @@ final class RunSession: ObservableObject, Identifiable, @unchecked Sendable {
             self?.updatePasswordHint()
         }
         Self.activityChanged?()
+    }
+
+    /// Оболочка для своих команд: оболочка пользователя, если она понимает синтаксис sh
+    /// (`2>&1`, `|`, `&&`), иначе /bin/zsh. fish и подобные пропускаем: команду набирали как для Терминала macOS.
+    static func commandShell(_ userShell: String?) -> String {
+        let known: Set<String> = ["zsh", "bash", "sh", "ksh", "dash"]
+        if let userShell, known.contains(URL(fileURLWithPath: userShell).lastPathComponent),
+           FileManager.default.isExecutableFile(atPath: userShell) {
+            return userShell
+        }
+        return "/bin/zsh"
     }
 
     /// Остановить как Ctrl+C; если не помогло — SIGTERM, затем SIGKILL всей группе процессов,

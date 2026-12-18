@@ -34,6 +34,12 @@ struct MakeRunnerApp: App {
                 }
                 .keyboardShortcut(store.projects.count > 1 ? KeyboardShortcut("w") : nil)
                 .disabled(store.selectedProject == nil)
+                Divider()
+                Button(L("Открыть в Терминале")) { store.selectedProject?.openInTerminal() }
+                    .keyboardShortcut("t", modifiers: [.command, .option])
+                    .disabled(store.selectedProject == nil)
+                Button(L("Показать в Finder")) { store.selectedProject?.revealInFinder() }
+                    .disabled(store.selectedProject == nil)
             }
             CommandMenu(L("Запуск")) {
                 Button(L("Запустить выбранную цель")) { RunCommands.runSelected() }
@@ -47,6 +53,8 @@ struct MakeRunnerApp: App {
                     .disabled(store.selectedProject == nil)
                 Button(L("Быстрый запуск…")) { store.selectedProject?.showQuickRun = true }
                     .keyboardShortcut("k", modifiers: .command)
+                    .disabled(store.selectedProject == nil)
+                Button(L("Новая своя команда")) { store.selectedProject?.addCustomCommand() }
                     .disabled(store.selectedProject == nil)
                 Divider()
                 Button(L("Следующая ошибка или предупреждение")) { RunCommands.showDiagnostic(forward: true) }
@@ -162,9 +170,12 @@ enum RunCommands {
 
     /// Запускает цель, выбранную в списке (или показанную в карточке).
     static func runSelected() {
+        if let project, let id = project.selection.flatMap(MakefileProject.commandID(fromTag:)) {
+            return project.runCustomCommand(id: id)
+        }
         guard let project, let name = project.selection, name != MakefileProject.overviewTag,
               project.target(named: name) != nil else { return NSSound.beep() }
-        project.run(name, focusInput: true)
+        project.runTarget(name)
     }
 
     /// Повторяет запуск, показанный в панели вывода, с теми же параметрами.
