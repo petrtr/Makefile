@@ -14,7 +14,7 @@ enum DryRunState: Equatable {
 
 /// Значение переменной, вычисленное make.
 enum EvaluatedValue: Equatable {
-    case running
+    case running(UUID)
     case value(String)
     case failed(String)
 }
@@ -33,12 +33,12 @@ final class MakefileProject: ObservableObject, Identifiable {
     @Published private(set) var loadError: String?
     @Published private(set) var dryRuns: [String: DryRunState] = [:]
     /// Значения переменных, вычисленные make (только для доверенных файлов).
-    @Published private(set) var evaluated: [String: EvaluatedValue] = [:]
+    @Published private(set) var evaluated: [String: [String: EvaluatedValue]] = [:]
     /// Показать окно быстрого запуска (⌘K).
     @Published var showQuickRun = false
     /// true, если список целей дополнен через `make -p`.
     @Published private(set) var usedMakeDatabase = false
-    /// Файл подключает другие файлы, но make для их чтения ещё не разрешён.
+    /// Цели могут быть вычисляемыми или находиться в подключённых файлах.
     @Published private(set) var databaseNeedsTrust = false
     /// Ошибка `make -p` (таймаут, синтаксическая ошибка в Makefile).
     @Published private(set) var databaseError: String?
@@ -74,9 +74,13 @@ final class MakefileProject: ObservableObject, Identifiable {
 
     /// Растёт при каждой перезагрузке: результаты устаревших запусков отбрасываются.
     private var generation = 0
+    private var isClosed = false
     private var watcher: FileWatcher?
     /// Наблюдение за подключёнными файлами (по полному пути): их цели тоже в списке.
     private var includeWatchers: [String: FileWatcher] = [:]
+    /// Содержимое при последней загрузке. Событие записи само по себе ещё не означает правку.
+    private var fingerprints: [String: Int] = [:]
+    private var pendingChanges = Set<String>()
 
     /// Избранное, последние параметры и история запусков этого файла (хранятся между запусками приложения).
     @Published private(set) var memory: ProjectMemory
@@ -105,18 +109,21 @@ final class MakefileProject: ObservableObject, Identifiable {
         self.url = url
         self.store = store
         self.isTrusted = store.isTrusted(url)
-        self.memory = ProjectMemoryStore.load(for: url)
+        self.memory = store.defaults == nil ? ProjectMemory() : ProjectMemoryStore.load(for: url)
         // Makefile изменили в редакторе — перечитываем сами.
-        watcher = FileWatcher(url: url) { [weak self] in
-            Task { @MainActor in await self?.reload() }
-        }
+        watcher = observe(url)
     }
 
     /// Закрытие файла: перестаём следить и останавливаем запуски.
     func close() {
+        isClosed = true
+        generation += 1
+        isTrusted = false
+        isLoading = false
         watcher?.stop()
         watcher = nil
-        watchIncludes([])
+        watchIncludes([:])
+        pendingChanges.removeAll()
         stopAll()
     }
 
@@ -135,9 +142,13 @@ final class MakefileProject: ObservableObject, Identifiable {
         runs.first { $0.request.isShell ? $0.request.baseTarget == target : $0.target == target }
     }
 
-    /// Последний запуск своей команды (по тексту команды).
+    /// Последний запуск сохранённой команды или её текущего черновика.
     func latestRun(forCommand command: CustomCommand) -> RunSession? {
-        runs.first { $0.request.shell == command.command }
+        let draftVersion = commandDrafts[Self.commandTag(command.id)]?.version
+        return runs.first {
+            guard let version = $0.request.commandVersion else { return false }
+            return version == command.version || version == draftVersion
+        }
     }
 
     /// Запускает цель с её последними параметрами. Если она уже идёт, просто показывает её вывод.
@@ -149,17 +160,16 @@ final class MakefileProject: ObservableObject, Identifiable {
 
     /// Запускает цели с переменными и флагами из запроса.
     func run(_ request: RunRequest, focusInput: Bool = false, askFirst: Bool = false) {
+        guard !isClosed, let request = resolveRun(request) else { return }
         // Уже идёт запуск тех же целей — показываем его. `clean build` и `clean` — разные запуски.
         if let current = runs.first(where: { $0.state.isActive && $0.request.sameRun(as: request) }) {
             activeRunID = current.id
             return
         }
-        // Изменённая команда цели вроде `deploy` тоже спрашивает подтверждение.
-        let risky = request.targets.contains(where: memory.needsConfirmation)
-            || request.baseTarget.map(memory.needsConfirmation) == true
+        let risky = memory.needsConfirmation(for: request)
         if askFirst || risky {
             let alert = NSAlert()
-            alert.messageText = L("Запустить %@?", request.displayCommand)
+            alert.messageText = L("Запустить %@?", request.isShell ? request.displayCommand : request.redactingSecrets.displayCommand)
             alert.informativeText = risky
                 ? L("Для этой цели включено подтверждение перед запуском. Его можно выключить в параметрах запуска цели.")
                 : L("Enter в списке целей запускает выбранную цель.")
@@ -184,7 +194,7 @@ final class MakefileProject: ObservableObject, Identifiable {
         }
         activeRunID = session.id
         session.start()
-        RunNotifier.requestAuthorizationIfNeeded()
+        if store?.defaults != nil { RunNotifier.requestAuthorizationIfNeeded() }
     }
 
     /// Пишет завершённый запуск в историю. Если файл уже закрыт, история пишется прямо в хранилище
@@ -200,11 +210,11 @@ final class MakefileProject: ObservableObject, Identifiable {
         case .starting, .running: return
         }
         let duration = (run.endedAt ?? Date()).timeIntervalSince(run.startedAt)
-        RunNotifier.runFinished(run, duration: duration, project: projectName)
+        if store?.defaults != nil { RunNotifier.runFinished(run, duration: duration, project: projectName) }
         let entry = RunHistoryEntry(request: run.request, startedAt: run.startedAt, duration: duration, outcome: outcome)
         if let open = store?.projects.first(where: { $0.url == url }) ?? project {
             open.updateMemory { $0.record(entry) }
-        } else {
+        } else if store?.defaults != nil {
             var memory = ProjectMemoryStore.load(for: url)
             memory.record(entry)
             ProjectMemoryStore.save(memory, for: url)
@@ -221,8 +231,10 @@ final class MakefileProject: ObservableObject, Identifiable {
     func setParameters(_ request: RunRequest, for target: String) {
         let before = parameters(for: target)
         updateMemory { $0.setRequest(request, for: target) }
-        // Показанный пробный прогон сделан с прежними параметрами: убираем его.
-        if parameters(for: target) != before { dryRuns[target] = nil }
+        if parameters(for: target) != before {
+            dryRuns[target] = nil
+            evaluated[target] = nil
+        }
     }
 
     func isFavorite(_ target: String) -> Bool { memory.isFavorite(target) }
@@ -245,20 +257,53 @@ final class MakefileProject: ObservableObject, Identifiable {
 
     /// Изменённый, но не сохранённый текст команды: по имени цели или по `commandTag` своей команды.
     /// Живёт, пока открыт файл: можно дописать параметры, запустить и не сохранять.
-    @Published private(set) var commandDrafts: [String: String] = [:]
+    @Published private var commandDrafts: [String: CustomCommand] = [:]
 
-    func draft(for key: String) -> String? { commandDrafts[key] }
+    func draft(for key: String) -> String? { commandDrafts[key]?.command }
+
+    private func template(for target: String) -> CustomCommand {
+        CustomCommand(basedOn: parameters(for: target), makefile: makeChoosesThisFile ? nil : url.lastPathComponent)
+    }
+
+    func localCommand(for target: String) -> String { template(for: target).command }
 
     /// Запоминает правку; текст, совпадающий с исходным, правкой не считается.
     func setDraft(_ text: String?, for key: String, original: String) {
-        let value = text == original ? nil : text
-        if commandDrafts[key] != value { commandDrafts[key] = value }
+        guard let text, text != original else {
+            if commandDrafts[key] != nil { commandDrafts[key] = nil }
+            return
+        }
+        if draft(for: key) == text { return }
+        // Запоминаем имена подстановок при первой правке. Их значения читаются только при запуске.
+        var value: CustomCommand
+        if let current = commandDrafts[key] {
+            value = current
+        } else if let id = Self.commandID(fromTag: key) {
+            guard let saved = customCommand(id: id) else { return }
+            value = saved
+        } else {
+            value = template(for: key)
+        }
+        value.update(name: value.name, command: text)
+        commandDrafts[key] = value
+    }
+
+    /// Текст черновика не попадает в историю. Повтор возможен, пока эта версия доступна.
+    func resolveRun(_ request: RunRequest) -> RunRequest? {
+        if let saved = memory.resolvingCommand(request) { return saved }
+        guard let version = request.commandVersion,
+              let (key, draft) = commandDrafts.first(where: { $0.value.version == version }),
+              draft.isRunnable else { return nil }
+        var result = memory.request(for: draft)
+        if Self.commandID(fromTag: key) == nil { result.baseTarget = key }
+        return result
     }
 
     /// Запуск цели с учётом правки: изменённая команда или обычный запуск цели.
     func runTarget(_ name: String, focusInput: Bool = true, askFirst: Bool = false) {
-        if let draft = commandDrafts[name], !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            run(RunRequest(shell: draft, label: name, baseTarget: name), focusInput: focusInput, askFirst: askFirst)
+        if let draft = commandDrafts[name] {
+            guard draft.isRunnable else { return NSSound.beep() }
+            run(draft.request, focusInput: focusInput, askFirst: askFirst)
         } else {
             run(name, focusInput: focusInput, askFirst: askFirst)
         }
@@ -266,16 +311,24 @@ final class MakefileProject: ObservableObject, Identifiable {
 
     /// Своя команда с несохранённой правкой (если есть).
     func editedCommand(id: UUID) -> CustomCommand? {
-        guard var command = customCommand(id: id) else { return nil }
-        if let draft = commandDrafts[Self.commandTag(id)] { command.command = draft }
-        return command
+        commandDrafts[Self.commandTag(id)] ?? customCommand(id: id)
     }
 
     /// Сохраняет правку своей команды.
     func saveDraft(ofCommand id: UUID) {
-        guard let edited = editedCommand(id: id) else { return }
-        commandDrafts[Self.commandTag(id)] = nil
-        updateCustomCommand(edited)
+        guard let edited = commandDrafts.removeValue(forKey: Self.commandTag(id)) else { return }
+        updateMemory { memory in
+            guard let i = memory.customCommands.firstIndex(where: { $0.id == id }) else { return }
+            memory.customCommands[i] = edited
+        }
+    }
+
+    /// Сохраняет правку отдельно, вместе с исходной целью и привязками параметров.
+    func saveDraftAsNew(for key: String, name: String) {
+        guard var draft = commandDrafts.removeValue(forKey: key) else { return }
+        draft.id = UUID()
+        draft.name = name
+        _ = addCustomCommand(draft)
     }
 
     // MARK: - Свои команды
@@ -289,16 +342,25 @@ final class MakefileProject: ObservableObject, Identifiable {
     /// Добавляет команду и выбирает её в списке.
     @discardableResult
     func addCustomCommand(name: String = "", command: String = "make ") -> CustomCommand {
-        let new = CustomCommand(name: name, command: command)
+        addCustomCommand(CustomCommand(name: name, command: command))
+    }
+
+    @discardableResult
+    func addCustomCommand(basedOn target: String) -> CustomCommand {
+        addCustomCommand(template(for: target))
+    }
+
+    private func addCustomCommand(_ new: CustomCommand) -> CustomCommand {
         updateMemory { $0.customCommands.append(new) }
         selection = Self.commandTag(new.id)
         return new
     }
 
     func updateCustomCommand(_ command: CustomCommand) {
+        commandDrafts[Self.commandTag(command.id)]?.name = command.name
         updateMemory { memory in
             guard let i = memory.customCommands.firstIndex(where: { $0.id == command.id }) else { return }
-            memory.customCommands[i] = command
+            memory.customCommands[i].update(name: command.name, command: command.command)
         }
     }
 
@@ -330,7 +392,7 @@ final class MakefileProject: ObservableObject, Identifiable {
         guard copy != memory else { return }
         memory = copy
         // Поле параметра меняет память на каждый символ: на диск пишем не чаще раза в полсекунды.
-        ProjectMemoryStore.saveSoon(copy, for: url)
+        if store?.defaults != nil { ProjectMemoryStore.saveSoon(copy, for: url) }
     }
 
     func stopAll() {
@@ -344,31 +406,59 @@ final class MakefileProject: ObservableObject, Identifiable {
 
     // MARK: - Загрузка
 
-    /// Разрешить make читать этот файл и перечитать список целей.
-    func trust() {
+    /// Разрешить чтение. «Доверять и показать» ждёт именно эту загрузку, поскольку
+    /// следующая уже может относиться к другому содержимому или разрешению.
+    @discardableResult
+    func trust(showCommandsFor target: String? = nil) -> Task<Void, Never>? {
+        guard !isClosed else { return nil }
         store?.trust(url)
         isTrusted = true
-        Task { await reload() }
+        let requested = generation
+        return Task {
+            guard generation == requested else { return }
+            let loaded = await reload()
+            if loaded, let target { await dryRun(target) }
+        }
     }
 
     /// Доверие сброшено в настройках: больше не запускаем make для чтения файла.
     func revokeTrust() {
         guard isTrusted else { return }
         isTrusted = false
+        generation += 1
+        watchIncludes([:])
         Task { await reload() }
     }
 
-    func reload() async {
+    /// Возвращает true, если прочитанный файл всё ещё актуален.
+    @discardableResult
+    func reload() async -> Bool {
+        await reload(recheckIncludes: true)
+    }
+
+    private func reload(recheckIncludes: Bool) async -> Bool {
+        guard !isClosed, !Task.isCancelled else { return false }
         generation += 1
         let myGeneration = generation
         isLoading = true
-        defer { if generation == myGeneration { isLoading = false } }
+        defer {
+            if generation == myGeneration {
+                isLoading = false
+                checkPendingChanges()
+            }
+        }
 
-        let fileURL = url
-        let (parsedOrNil, chosen) = await Task.detached(priority: .userInitiated) {
-            (Self.readText(fileURL).map(MakefileParser.parse), Self.makeChoosesFile(fileURL))
+        let fileURL = url, monitored = recheckIncludes ? Array(includeWatchers.keys) : []
+        let (parsedOrNil, chosen, fingerprint, initial) = await Task.detached(priority: .userInitiated) {
+            var initial: [String: Int] = [:]
+            for path in monitored {
+                initial[path] = Self.readText(URL(fileURLWithPath: path))?.hashValue
+            }
+            let text = Self.readText(fileURL)
+            return (text.map(MakefileParser.parse), Self.makeChoosesFile(fileURL), text?.hashValue, initial)
         }.value
-        guard generation == myGeneration else { return }
+        guard generation == myGeneration, !Task.isCancelled else { return false }
+        fingerprints[url.path] = fingerprint
         makeChoosesThisFile = chosen
         guard var parsed = parsedOrNil else {
             loadError = L("Не удалось прочитать файл %@", url.lastPathComponent)
@@ -376,7 +466,7 @@ final class MakefileProject: ObservableObject, Identifiable {
             // здесь, иначе они навсегда остались бы «в работе».
             dryRuns = [:]
             evaluated = [:]
-            return
+            return false
         }
         loadError = nil
 
@@ -386,22 +476,52 @@ final class MakefileProject: ObservableObject, Identifiable {
         var useDatabase = false
         var dbError: String?
         if isTrusted {
-            useDatabase = true
             let db = await MakeDatabase.load(makefile: url)
-            guard generation == myGeneration else { return }
+            guard generation == myGeneration, !Task.isCancelled else { return false }
+            useDatabase = db.error == nil
             dbError = db.error
             // Слияние читает include-файлы: не на главном потоке.
             let dir = folder, mainFile = url, before = parsed
-            parsed = await Task.detached(priority: .userInitiated) {
+            let (merged, files, missing) = await Task.detached(priority: .userInitiated) {
                 var merged = before
-                DatabaseMerge.merge(db, into: &merged, folder: dir, mainFile: mainFile, readText: Self.readText)
-                return merged
+                // make сам может перезаписать include при чтении. Запоминаем состояние
+                // после make, в том числе для файлов, содержащих только переменные.
+                var files: [String: Int] = [:]
+                var missing = Set<String>()
+                DatabaseMerge.merge(db, into: &merged, folder: dir, mainFile: mainFile) { file in
+                    let text = Self.readText(file)
+                    files[file.standardizedFileURL.path] = text?.hashValue
+                    return text
+                }
+                let paths = Set(db.entries.compactMap(\.sourceFile) + merged.includes)
+                for path in paths where !path.contains("$") {
+                    let file = URL(fileURLWithPath: path, relativeTo: dir).standardizedFileURL
+                    if file.path != mainFile.path, files[file.path] == nil {
+                        files[file.path] = Self.readText(file)?.hashValue
+                        // FileWatcher переоткроет отсутствующий обязательный include при его появлении.
+                        // Для необязательных include без ошибки не запускаем постоянный опрос.
+                        if files[file.path] == nil, db.error?.contains(path) == true,
+                           !FileManager.default.fileExists(atPath: file.path) {
+                            missing.insert(file.path)
+                        }
+                    }
+                }
+                return (merged, files, missing)
             }.value
-            guard generation == myGeneration else { return }
-            watchIncludes(db.entries.compactMap(\.sourceFile) + parsed.includes)
+            guard generation == myGeneration, !Task.isCancelled else { return false }
+            // Если во время долгого make появилось новое содержимое, он мог прочитать
+            // ещё старое. Повторяем один раз: генераторы с меняющейся меткой времени
+            // иначе заставили бы повторять чтение бесконечно.
+            if recheckIncludes && files.contains(where: { path, current in
+                initial[path] != current && fingerprints[path] != nil && fingerprints[path] != current
+            }) {
+                return await reload(recheckIncludes: false)
+            }
+            parsed = merged
+            watchIncludes(files, missing: missing)
         } else {
             // Без make цели из include-файлов не показываются, и следить за ними незачем.
-            watchIncludes([])
+            watchIncludes([:])
         }
 
         targets = parsed.targets
@@ -410,49 +530,71 @@ final class MakefileProject: ObservableObject, Identifiable {
         includes = parsed.includes
         usedMakeDatabase = useDatabase
         databaseError = dbError
-        databaseNeedsTrust = !isTrusted && !parsed.includes.isEmpty
+        databaseNeedsTrust = !isTrusted && (!parsed.includes.isEmpty || parsed.targets.isEmpty)
         dryRuns = [:]
         evaluated = [:]
+        return true
     }
 
-    /// Следит за подключёнными файлами: их правка тоже перечитывает список целей.
-    /// Пути с `$(...)` пропускаются: make сообщает их уже вычисленными в `sourceFile` базы.
-    private func watchIncludes(_ paths: [String]) {
-        let main = url.standardizedFileURL.path
-        var wanted = Set<String>()
-        for path in paths where !path.contains("$") {
-            let full = URL(fileURLWithPath: path, relativeTo: folder).standardizedFileURL.path
-            if full != main && FileManager.default.fileExists(atPath: full) { wanted.insert(full) }
+    private func observe(_ file: URL) -> FileWatcher {
+        FileWatcher(url: file) { [weak self] in
+            guard let self, !self.isClosed else { return }
+            self.pendingChanges.insert(file.path)
+            self.checkPendingChanges()
         }
+    }
+
+    /// Во время загрузки собираем события. Сравнение после неё отсеивает записи
+    /// самого make и не запускает ещё один make параллельно с предыдущим.
+    private func checkPendingChanges() {
+        guard !isClosed, !isLoading, !pendingChanges.isEmpty else { return }
+        let paths = pendingChanges, known = fingerprints, requested = generation
+        pendingChanges.removeAll()
+        Task {
+            let changed = await Task.detached(priority: .utility) {
+                paths.contains { Self.readText(URL(fileURLWithPath: $0))?.hashValue != known[$0] }
+            }.value
+            if changed, generation == requested { await reload() }
+        }
+    }
+
+    private func watchIncludes(_ files: [String: Int], missing: Set<String> = []) {
+        let wanted = Set(files.keys).union(missing)
         for (path, watcher) in includeWatchers where !wanted.contains(path) {
             watcher.stop()
             includeWatchers[path] = nil
+            fingerprints[path] = nil
+            pendingChanges.remove(path)
         }
-        for path in wanted where includeWatchers[path] == nil {
-            includeWatchers[path] = FileWatcher(url: URL(fileURLWithPath: path)) { [weak self] in
-                Task { @MainActor in await self?.reload() }
+        for path in wanted where path != url.path {
+            fingerprints[path] = files[path]
+            if includeWatchers[path] == nil {
+                includeWatchers[path] = observe(URL(fileURLWithPath: path))
             }
         }
     }
 
     /// Просит make вычислить значение переменной. make читает Makefile целиком, поэтому только после доверия.
-    func evaluate(_ name: String) async {
+    func evaluate(_ name: String, for target: String) async {
         guard isTrusted else { return }
         let myGeneration = generation
-        evaluated[name] = .running
-        let result = await MakeVariableEvaluator.evaluate(name, makefile: url)
-        guard generation == myGeneration else { return }
+        let token = UUID()
+        evaluated[target, default: [:]][name] = .running(token)
+        let result = await MakeVariableEvaluator.evaluate(name, makefile: url, variables: parameters(for: target).variables)
+        guard isTrusted, generation == myGeneration, evaluated[target]?[name] == .running(token) else { return }
         switch result {
-        case let .success(value): evaluated[name] = .value(value)
-        case let .failure(error): evaluated[name] = .failed(error.localizedDescription)
+        case let .success(value): evaluated[target]?[name] = .value(value)
+        case let .failure(error): evaluated[target]?[name] = .failed(error.localizedDescription)
         }
     }
 
     /// «Показать команды»: make -n читает Makefile (выполняет `$(shell …)`), поэтому для недоверенного
     /// файла сначала спрашиваем — как для `make -p` и «Вычислить».
     func requestDryRun(_ target: String) {
+        guard !isClosed else { return }
         guard !isTrusted else {
-            Task { await dryRun(target) }
+            let requested = generation
+            Task { if generation == requested { await dryRun(target) } }
             return
         }
         let alert = NSAlert()
@@ -461,19 +603,14 @@ final class MakefileProject: ObservableObject, Identifiable {
         alert.addButton(withTitle: L("Доверять и показать"))
         alert.addButton(withTitle: L("Отмена"))
         guard alert.runModal() == .alertFirstButtonReturn else { return }
-        store?.trust(url)
-        isTrusted = true
-        // Сначала перечитать (перечитывание сбрасывает показанные прогоны), потом прогон.
-        Task {
-            await reload()
-            await dryRun(target)
-        }
+        trust(showCommandsFor: target)
     }
 
     /// `make -n` с параметрами запуска цели: показывает команды, не выполняя их.
     /// Внимание: make при этом читает Makefile (`$(shell ...)`, пересборка include)
     /// и выполняет строки с `$(MAKE)` или `+`.
     func dryRun(_ target: String) async {
+        guard isTrusted, !isClosed, !Task.isCancelled else { return }
         let myGeneration = generation
         let request = parameters(for: target)
         dryRuns[target] = .running
@@ -510,23 +647,17 @@ final class MakefileProject: ObservableObject, Identifiable {
 
     /// Команда для терминала, работающая из любой папки.
     func shellCommand(for request: RunRequest) -> String {
-        if let command = request.shell {
-            return "cd " + Self.shellQuote(folder.path) + " && " + command
+        if request.isShell {
+            // Все части скрипта выполняются только после успешного перехода в папку.
+            let shell = RunSession.commandShell(ProcessInfo.processInfo.environment["SHELL"])
+            let args = request.shellArguments(executable: shell).map(Self.shellQuote)
+            return "(cd " + Self.shellQuote(folder.path) + " && " + args.joined(separator: " ") + ")"
         }
         var parts = ["make", "-C", Self.shellQuote(folder.path)]
         if !makeChoosesThisFile {
             parts += ["-f", Self.shellQuote(url.lastPathComponent)]
         }
         parts += request.makeArguments.map(Self.shellQuote)
-        return parts.joined(separator: " ")
-    }
-
-    /// Команда цели с её параметрами для запуска в папке Makefile: `make -j4 build`
-    /// (с `-f файл`, если make сам выберет другой файл).
-    func localCommand(for target: String) -> String {
-        var parts = ["make"]
-        if !makeChoosesThisFile { parts += ["-f", Self.shellQuote(url.lastPathComponent)] }
-        parts += parameters(for: target).makeArguments.map(Self.shellQuote)
         return parts.joined(separator: " ")
     }
 

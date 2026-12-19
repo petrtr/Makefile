@@ -216,6 +216,8 @@ public enum MakefileParser {
             let doc = inlineDoc ?? docFromComments(pendingComments)
 
             for name in visible {
+                let rule = ParsedMakefile.Rule(line: lineNumber, description: doc, section: currentSection)
+                result.rules[normalizedTargetName(name), default: []].append(rule)
                 if targets[name] == nil {
                     targets[name] = MakeTarget(name: name, line: lineNumber, section: currentSection)
                     order.append(name)
@@ -422,6 +424,13 @@ public enum MakefileParser {
 
     private static func stripCommentMarks(_ line: String) -> String {
         String(line.drop(while: { $0 == "#" })).trimmingCharacters(in: .whitespaces)
+    }
+
+    /// В базе make убирает `./` в начале имени цели.
+    static func normalizedTargetName(_ name: String) -> String {
+        var n = Substring(name)
+        while n.hasPrefix("./") && n.count > 2 { n = n.dropFirst(2) }
+        return String(n)
     }
 
     /// Скрываем служебные (`.PHONY`), суффиксные (`.c.o`), шаблонные (`%.o`), вычисляемые (`$(X)`)

@@ -27,5 +27,10 @@ let package = Package(
             dependencies: ["MakeRunnerCore"],
             path: "Tests/MakeRunnerCoreTests"
         ),
+        .testTarget(
+            name: "MakeRunnerTests",
+            dependencies: ["MakeRunner", "MakeRunnerCore"],
+            path: "Tests/MakeRunnerTests"
+        ),
     ]
 )

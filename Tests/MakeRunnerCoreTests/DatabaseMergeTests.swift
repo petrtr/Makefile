@@ -57,6 +57,83 @@ final class DatabaseMergeTests: XCTestCase {
         XCTAssertFalse(p.targets[0].unknownToMake)
     }
 
+    func testPartialDatabaseDoesNotReplaceRuleFromText() {
+        let p = merge("build: lib\n\t@echo original\n", [entry("build", file: "common.mk", line: 12)],
+                      error: "make: *** No rule to make target 'missing.mk'.  Stop.")
+        XCTAssertEqual(p.targets[0].recipe, ["@echo original"])
+        XCTAssertEqual(p.targets[0].dependencies, ["lib"])
+        XCTAssertNil(p.targets[0].sourceFile)
+        XCTAssertEqual(p.targets[0].line, 1)
+    }
+
+    func testMergedDependenciesAreUniqueAndActiveIncludeLineUsesNormalizedName() throws {
+        let included = "build: old\n##@ Main\n./build: lib ## Active\n\t@echo run\n"
+        let rule = MakeDatabase.Entry(name: "build", dependencies: ["lib", "lib", "old", "lib"],
+                                      recipe: ["@echo run"], sourceFile: "common.mk", line: 4)
+        let p = merge("include common.mk\n", [rule], files: ["/project/common.mk": included])
+        let build = try XCTUnwrap(p.targets.first)
+        XCTAssertEqual(build.dependencies, ["lib", "old"])
+        XCTAssertEqual(build.line, 3)
+        XCTAssertEqual(build.description, "Active")
+        XCTAssertEqual(build.section, "Main")
+    }
+
+    func testRecipeFromIncludeCompletesLocalRuleWithRealMake() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("mr-merge-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let makefile = dir.appendingPathComponent("Makefile")
+        let text = "##@ Project\nbuild: lib ## Build app\nlib:\ninclude common.mk\n"
+        try text.write(to: makefile, atomically: true, encoding: .utf8)
+        try ".PHONY: build\nbuild: gen\n\t@echo from-include\ngen:\n"
+            .write(to: dir.appendingPathComponent("common.mk"), atomically: true, encoding: .utf8)
+
+        let db = await MakeDatabase.load(makefile: makefile)
+        XCTAssertNil(db.error)
+        var parsed = MakefileParser.parse(text)
+        DatabaseMerge.merge(db, into: &parsed, folder: dir, mainFile: makefile) { try? String(contentsOf: $0, encoding: .utf8) }
+        let build = try XCTUnwrap(parsed.targets.first { $0.name == "build" })
+        XCTAssertEqual(build.recipe, ["@echo from-include"])
+        XCTAssertEqual(Set(build.dependencies), ["lib", "gen"])
+        XCTAssertTrue(build.isPhony)
+        XCTAssertEqual(build.sourceFile, "common.mk")
+        XCTAssertEqual(build.line, 2)
+        XCTAssertEqual(build.description, "Build app")
+        XCTAssertEqual(build.section, "Project")
+    }
+
+    func testActiveRuleInConditionalWithRealMake() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("mr-merge-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let makefile = dir.appendingPathComponent("Makefile")
+        let text = """
+        ifeq (a,b)
+        ##@ Old
+        build: old ## Inactive
+        \t@echo inactive
+        else
+        ##@ New
+        build: new ## Active
+        \t@echo active
+        endif
+        new:
+
+        """
+        try text.write(to: makefile, atomically: true, encoding: .utf8)
+        let db = await MakeDatabase.load(makefile: makefile)
+        XCTAssertNil(db.error)
+        var parsed = MakefileParser.parse(text)
+        DatabaseMerge.merge(db, into: &parsed, folder: dir, mainFile: makefile) { _ in nil }
+        let build = try XCTUnwrap(parsed.targets.first { $0.name == "build" })
+        XCTAssertEqual(build.recipe, ["@echo active"])
+        XCTAssertEqual(build.dependencies, ["new"])
+        XCTAssertNil(build.sourceFile)
+        XCTAssertEqual(build.line, 7)
+        XCTAssertEqual(build.description, "Active")
+        XCTAssertEqual(build.section, "New")
+    }
+
     /// Строка цели из include — строка правила, а не первой команды; порядок — по файлу и строке.
     func testIncludeTargetsUseRuleLineAndFileOrder() {
         let common = "## Документация\ndocs:\n\techo docs\n\nlint: ## Проверка\n\techo lint\n"
@@ -148,9 +225,32 @@ final class DatabaseMergeTests: XCTestCase {
     func testReadErrorFromStderr() {
         XCTAssertNil(MakeDatabase.readError(stderr: "make: *** No rule to make target ':'.  Stop.\n"))
         XCTAssertNil(MakeDatabase.readError(stderr: "make: *** No rule to make target `:'.  Stop.\n"))
+        XCTAssertNil(MakeDatabase.readError(stderr: "make: *** No rule to make target ‘:’.  Stop.\n"))
+        // MAKEFLAGS += -k убирает заключительное Stop.
+        XCTAssertNil(MakeDatabase.readError(stderr: "make: *** No rule to make target `:'.\n"))
+        let prerequisite = "make: *** No rule to make target ':', needed by 'config.mk'.  Stop."
+        XCTAssertEqual(MakeDatabase.readError(stderr: prerequisite), prerequisite)
+        let missing = "make: *** No rule to make target 'config.mk'.  Stop."
+        XCTAssertEqual(MakeDatabase.readError(stderr: missing + "\nmake: *** No rule to make target ':'.  Stop.\n"), missing)
         XCTAssertNil(MakeDatabase.readError(stderr: "Makefile:3: warning: overriding recipe for target 'a'\n"))
         XCTAssertEqual(MakeDatabase.readError(stderr: "Makefile:2: *** ENV is required.  Stop.\n"),
                        "Makefile:2: *** ENV is required.  Stop.")
+    }
+
+    func testMissingIncludeOnlyFailsWhenRequiredWithRealMake() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("mr-merge-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let makefile = dir.appendingPathComponent("Makefile")
+        let text = "include mr-missing.mk\ncheck:\n\t@echo ok\n"
+        try text.write(to: makefile, atomically: true, encoding: .utf8)
+        let required = await MakeDatabase.load(makefile: makefile)
+        let message = try XCTUnwrap(required.error)
+        XCTAssertTrue(message.contains("mr-missing.mk"))
+        try ("-" + text).write(to: makefile, atomically: true, encoding: .utf8)
+        let optional = await MakeDatabase.load(makefile: makefile)
+        XCTAssertNil(optional.error)
+        XCTAssertTrue(optional.entries.contains { $0.name == "check" })
     }
 
     func testEnglishMessagesKeepsEncoding() {

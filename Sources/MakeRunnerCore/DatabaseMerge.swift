@@ -9,63 +9,75 @@ public enum DatabaseMerge {
     ///   - readText: чтение include-файла (для описаний, разделов и номеров строк).
     public static func merge(_ db: MakeDatabase.Result, into parsed: inout ParsedMakefile,
                              folder: URL, mainFile: URL, readText: (URL) -> String?) {
+        // При ошибке чтения база неполная. Оставляем разбор текста как есть.
+        guard db.error == nil else { return }
         if let goal = db.defaultGoal { parsed.defaultGoal = goal }
         // Относительные пути make считаются от папки; URL без «/» в конце понимался бы как файл.
         let folder = URL(fileURLWithPath: folder.path, isDirectory: true)
+        let main = Paths(mainFile)
+        let mainRules = parsed.rules
+        var includeRules: [String: ParsedMakefile.Rules] = [:]
 
-        // Цели из текста, которых make не знает: их правила в ветке условия, которая сейчас не выполняется.
-        // Если make вернул ошибку, его список неполный, и судить по нему нельзя.
-        if db.error == nil {
-            let known = Dictionary(db.entries.map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })
-            for i in parsed.targets.indices {
-                let target = parsed.targets[i]
-                guard let entry = known[normalized(target.name)] else {
-                    parsed.targets[i].unknownToMake = true
-                    continue
-                }
-                // Цель, упомянутая только в `.PHONY`, make тоже печатает, но без рецепта и зависимостей.
-                let makeHasRule = !entry.recipe.isEmpty || !entry.dependencies.isEmpty || entry.sourceFile != nil
-                // Зависимости с `$` могут раскрыться в пустоту (`all: $(EMPTY)`): тогда make печатает
-                // цель без зависимостей, хотя правило активно.
-                let textHasRule = !target.recipe.isEmpty || target.dependencies.contains { !$0.contains("$") }
-                if textHasRule && !makeHasRule { parsed.targets[i].unknownToMake = true }
-            }
+        func includeFile(_ entry: MakeDatabase.Entry) -> String? {
+            guard let file = entry.sourceFile, file != mainFile.lastPathComponent else { return nil }
+            if includeRules[file] != nil { return file }
+            return main.matches(file, folder: folder) ? nil : file
         }
 
-        var index: [String: Int] = [:]
-        for (i, t) in parsed.targets.enumerated() { index[normalized(t.name)] = i }
+        func apply(_ entry: MakeDatabase.Entry, file: String?, to target: inout MakeTarget) {
+            target.recipe = entry.recipe
+            // Повторные зависимости в make допустимы, в карточке каждая нужна один раз.
+            var dependencies = Set<String>()
+            target.dependencies = entry.dependencies.filter { dependencies.insert($0).inserted }
+            target.isPhony = entry.isPhony
+            target.sourceFile = file
 
-        let main = Paths(mainFile)
-        var includeCache: [String: ParsedMakefile] = [:]
-        var added: [MakeTarget] = []
-        for entry in db.entries {
-            if let i = index[entry.name] {
-                // Цель уже есть: make точнее знает, phony ли она (`.PHONY: $(LIST)`).
-                if entry.isPhony { parsed.targets[i].isPhony = true }
+            // make сообщает строку первой команды. Ищем ближайшее предшествующее
+            // объявление этой же цели в файле активного рецепта.
+            let rules: [ParsedMakefile.Rule]?
+            if let file {
+                if includeRules[file] == nil {
+                    let url = URL(fileURLWithPath: file, relativeTo: folder)
+                    includeRules[file] = readText(url).map { MakefileParser.parse($0).rules } ?? [:]
+                }
+                rules = includeRules[file]?[entry.name]
+            } else {
+                rules = mainRules[entry.name]
+            }
+            let rule = entry.line.flatMap { line in rules?.last { $0.line <= line } } ?? rules?.first
+            target.line = rule?.line ?? entry.line ?? (file == nil ? target.line : nil)
+            target.description = rule?.description ?? target.description
+            target.section = rule?.section ?? target.section
+        }
+
+        let known = Dictionary(db.entries.map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })
+        var seen = Set<String>()
+        for i in parsed.targets.indices {
+            let target = parsed.targets[i]
+            let name = MakefileParser.normalizedTargetName(target.name)
+            seen.insert(name)
+            guard let entry = known[name] else {
+                parsed.targets[i].unknownToMake = true
                 continue
             }
-            let isFromInclude = entry.sourceFile.map { !main.matches($0, folder: folder) } ?? false
-            // Остальное без явного признака — файлы и промежуточные цели, их не показываем.
-            guard isFromInclude || entry.isPhony else { continue }
-
-            var target = MakeTarget(
-                name: entry.name, dependencies: entry.dependencies, recipe: entry.recipe,
-                isPhony: entry.isPhony, line: entry.line, sourceFile: isFromInclude ? entry.sourceFile : nil)
-
-            // Описание, раздел и строку правила берём из текста include-файла: make сообщает
-            // строку первой команды рецепта, а не самого правила.
-            if isFromInclude, let file = entry.sourceFile {
-                if includeCache[file] == nil {
-                    let fileURL = URL(fileURLWithPath: file, relativeTo: folder)
-                    includeCache[file] = readText(fileURL).map(MakefileParser.parse) ?? ParsedMakefile()
-                }
-                if let doc = includeCache[file]?.targets.first(where: { $0.name == entry.name }) {
-                    target.description = doc.description
-                    target.section = doc.section
-                    target.line = doc.line ?? target.line
-                }
+            // Упоминание в `.PHONY` без активного правила не должно стереть текст неактивной цели.
+            // С другой стороны, зависимость с `$` может просто раскрыться в пустоту.
+            let makeHasRule = !entry.recipe.isEmpty || !entry.dependencies.isEmpty || entry.sourceFile != nil
+            let textHasRule = !target.recipe.isEmpty || target.dependencies.contains { !$0.contains("$") }
+            if textHasRule && !makeHasRule {
+                parsed.targets[i].unknownToMake = true
+                continue
             }
-            index[entry.name] = parsed.targets.count + added.count
+            apply(entry, file: includeFile(entry), to: &parsed.targets[i])
+        }
+
+        var added: [MakeTarget] = []
+        for entry in db.entries where seen.insert(entry.name).inserted {
+            let file = includeFile(entry)
+            // Остальное без явного признака — файлы и промежуточные цели, их не показываем.
+            guard file != nil || entry.isPhony else { continue }
+            var target = MakeTarget(name: entry.name)
+            apply(entry, file: file, to: &target)
             added.append(target)
         }
 
@@ -77,13 +89,6 @@ public enum DatabaseMerge {
             return lineA != lineB ? lineA < lineB : a.name < b.name
         }
         parsed.targets += added
-    }
-
-    /// make убирает `./` в начале имени цели.
-    private static func normalized(_ name: String) -> String {
-        var n = Substring(name)
-        while n.hasPrefix("./") && n.count > 2 { n = n.dropFirst(2) }
-        return String(n)
     }
 
     /// Путь к Makefile в двух видах: как открыт и с раскрытыми ссылками.

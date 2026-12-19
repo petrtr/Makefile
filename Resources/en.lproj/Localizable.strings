@@ -175,7 +175,7 @@
 "Спрашивать подтверждение перед запуском" = "Ask for confirmation before running";
 "Для целей вроде deploy и release включено по умолчанию" = "On by default for targets like deploy and release";
 "Параметры запоминаются для этой цели и действуют при каждом её запуске, в том числе двойным щелчком в списке. Значения хранятся в настройках приложения открытым текстом; в историю значения переменных вроде TOKEN, PASSWORD, SECRET и KEY не пишутся." = "Parameters are remembered for this target and apply to every run, including a double-click in the list. Values are stored in the app's settings as plain text; values of variables like TOKEN, PASSWORD, SECRET and KEY are not saved in the history.";
-"Значение, которое make подставит сейчас" = "The value make will use now";
+"Значение для служебной цели с учётом параметров запуска" = "Value for the helper target with your variable overrides";
 "Вычислить" = "Evaluate";
 "Спросить у make итоговое значение (с подстановкой $(…) и include)" = "Ask make for the final value (with $(…) and include expanded)";
 "make -p не ответил за 8 секунд" = "make -p didn't respond within 8 seconds";
@@ -230,6 +230,11 @@
 "Предыдущая ошибка или предупреждение (⇧⌘')" = "Previous error or warning (⇧⌘')";
 
 /* Свои команды и терминал */
+"Своя команда" = "Custom Command";
+"Имена целей могут вычисляться при чтении Makefile" = "Target names may be computed when make reads the Makefile";
+"Исходная команда изменена или удалена" = "The original command has been edited or deleted";
+"Из параметров цели %@ при запуске подставляются %@." = "The parameters of target %@ supply these values at run time: %@.";
+"Известные секретные параметры будут скрыты. Проверьте вывод программ перед отправкой лога." = "Known secret parameters will be hidden. Review program output before sharing the log.";
 "make без -f выберет в этой папке другой файл. Чтобы запускать этот, пишите: make -f %@ …" = "Without -f, make picks a different file in this folder. To run this one, write: make -f %@ …";
 "Выполняется в папке %@ оболочкой %@, как в Терминале: работают конвейеры, перенаправления (2>&1), && и любые программы." = "Runs in the folder %@ with %@, just like in Terminal: pipes, redirections (2>&1), && and any programs work.";
 "Добавить свою команду" = "Add a custom command";

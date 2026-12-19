@@ -78,12 +78,16 @@ struct RunConsoleView: View {
                 }
                 .help(L("Остановить, как Ctrl+C (⌘.)"))
             } else {
+                let canRepeat = project.resolveRun(session.request) != nil
                 Button {
                     project.run(session.request, focusInput: true)
                 } label: {
                     Label(L("Ещё раз"), systemImage: "arrow.clockwise")
                 }
-                .help(L("Запустить %@ снова (⇧⌘R)", session.redactedCommandLine))
+                .disabled(!canRepeat)
+                .help(!canRepeat
+                      ? L("Исходная команда изменена или удалена")
+                      : L("Запустить %@ снова (⇧⌘R)", session.redactedCommandLine))
             }
 
             Button {
@@ -133,14 +137,13 @@ struct RunConsoleView: View {
         let formatter = DateFormatter()
         formatter.dateFormat = "yyyy-MM-dd HH-mm-ss"
         let stamp = formatter.string(from: session.startedAt)
-        // В названии своей команды могут быть «/» и «:» — в имени файла они недопустимы.
-        let name = session.title.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
+        panel.message = L("Известные секретные параметры будут скрыты. Проверьте вывод программ перед отправкой лога.")
+        let name = session.exportTitle.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
         panel.nameFieldStringValue = "\(name.prefix(60)) \(stamp).log"
         panel.directoryURL = project.folder
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        let header = "$ \(session.redactedCommandLine)\n# \(project.url.path)\n\n"
         do {
-            try (header + session.plainText).write(to: url, atomically: true, encoding: .utf8)
+            try session.exportedLog.write(to: url, atomically: true, encoding: .utf8)
         } catch {
             NSAlert(error: error).runModal()
         }

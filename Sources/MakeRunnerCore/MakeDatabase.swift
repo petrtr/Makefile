@@ -42,6 +42,10 @@ public enum MakeDatabase {
         pattern: #"(?:commands|recipe) to execute \(from [`'‘](.+?)['’], line (\d+)\)"#)
     private static let defaultGoalRegex = try! NSRegularExpression(
         pattern: #"^\.DEFAULT_GOAL :?= (\S+)"#)
+    // У обязательного include такое же сообщение, но с именем файла вместо `:`.
+    // В разных версиях GNU make кавычки различаются, при -k в конце нет Stop.
+    private static let probeErrorRegex = try! NSRegularExpression(
+        pattern: #"\*\*\* No rule to make target [`'‘]:['’]\.(?:\s+Stop\.)?\s*$"#)
 
     public static func load(makefile: URL) async -> Result {
         // `-q` ничего не собирает, `-p` печатает базу правил, `-r` убирает встроенные правила
@@ -72,7 +76,7 @@ public enum MakeDatabase {
     /// `No rule to make target ':'` ошибкой не считается.
     public static func readError(stderr: String) -> String? {
         let errors = stderr.components(separatedBy: "\n").filter { line in
-            line.contains("*** ") && !line.contains("No rule to make target")
+            line.contains("*** ") && MakefileParser.match(probeErrorRegex, line) == nil
         }
         guard !errors.isEmpty else { return nil }
         return errors.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -87,7 +91,9 @@ public enum MakeDatabase {
         var recipeContinues = false              // прошлая строка рецепта кончалась на `\`
 
         func flush() {
-            guard let c = current else { return }
+            guard var c = current else { return }
+            // GNU make 3.81 при печати рецепта дописывает в конце строку из одного таба.
+            if c.recipe.last == "" { c.recipe.removeLast() }
             if let i = byName[c.name] {
                 result.entries[i].recipe += c.recipe
                 result.entries[i].isPhony = result.entries[i].isPhony || c.isPhony

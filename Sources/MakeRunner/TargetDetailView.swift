@@ -122,8 +122,7 @@ struct TargetDetailView: View {
                 .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 .help(L("Запустить %@ (⌘↩)", draft))
                 Button {
-                    project.setDraft(nil, for: target.name, original: original)
-                    project.addCustomCommand(name: target.name, command: draft)
+                    project.saveDraftAsNew(for: target.name, name: target.name)
                 } label: {
                     Label(L("Сохранить как свою команду"), systemImage: "plus.square.on.square")
                 }
@@ -503,7 +502,7 @@ struct RunParametersView: View {
     /// «= значение», вычисленное make; кнопка видна только для доверенных файлов.
     @ViewBuilder
     private func evaluation(_ name: String) -> some View {
-        switch project.evaluated[name] {
+        switch project.evaluated[target]?[name] {
         case .running:
             ProgressView().controlSize(.mini)
         case let .value(value):
@@ -511,12 +510,12 @@ struct RunParametersView: View {
                 .font(.system(.caption, design: .monospaced))
                 .textSelection(.enabled)
                 .lineLimit(3)
-                .help(L("Значение, которое make подставит сейчас"))
+                .help(L("Значение для служебной цели с учётом параметров запуска"))
         case let .failed(message):
             Text(message).font(.caption).foregroundStyle(.red).lineLimit(2)
         case nil:
             if project.isTrusted {
-                Button(L("Вычислить")) { Task { await project.evaluate(name) } }
+                Button(L("Вычислить")) { Task { await project.evaluate(name, for: target) } }
                     .buttonStyle(.link)
                     .font(.caption)
                     .help(L("Спросить у make итоговое значение (с подстановкой $(…) и include)"))

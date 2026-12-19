@@ -182,7 +182,7 @@ struct ProjectView: View {
         // Двойной клик или Enter по цели — запуск; правый клик — меню.
         .contextMenu(forSelectionType: String.self) { names in
             if let id = names.first.flatMap(MakefileProject.commandID(fromTag:)),
-               let command = project.customCommand(id: id) {
+               let command = project.editedCommand(id: id) {
                 Button(L("Запустить «%@»", command.title)) { project.runCustomCommand(id: id) }
                     .disabled(!command.isRunnable)
                 if let run = project.latestRun(forCommand: command), run.state.isActive {
@@ -192,7 +192,7 @@ struct ProjectView: View {
                 Button(L("Скопировать команду")) {
                     let pb = NSPasteboard.general
                     pb.clearContents()
-                    pb.setString(project.shellCommand(for: command.request), forType: .string)
+                    pb.setString(project.shellCommand(for: project.memory.request(for: command)), forType: .string)
                 }
                 Button(L("Открыть в Терминале")) { project.openInTerminal() }
                 Divider()
@@ -212,7 +212,7 @@ struct ProjectView: View {
                     pb.setString(project.shellCommand(for: name), forType: .string)
                 }
                 Button(L("Создать свою команду на основе цели")) {
-                    project.addCustomCommand(name: name, command: project.localCommand(for: name))
+                    project.addCustomCommand(basedOn: name)
                 }
                 Divider()
                 Button(L("Открыть в Терминале")) { project.openInTerminal() }
@@ -223,7 +223,6 @@ struct ProjectView: View {
         } primaryAction: { names in
             // Двойной клик запускает сразу. Enter легко нажать случайно — спрашиваем.
             let viaKeyboard = NSApp.currentEvent?.type == .keyDown
-            // Свои команды пользователь написал сам: запускаются без вопроса.
             names.compactMap(MakefileProject.commandID(fromTag:)).forEach { project.runCustomCommand(id: $0) }
             names.filter { $0 != Self.overviewTag && MakefileProject.commandID(fromTag: $0) == nil }.sorted()
                 .forEach { project.runTarget($0, askFirst: viaKeyboard) }
@@ -443,9 +442,10 @@ struct RunHistoryView: View {
         let shown = showAll ? history : Array(history.prefix(10))
         VStack(alignment: .leading, spacing: 6) {
             ForEach(shown) { entry in
+                let request = entry.request.isShell ? project.resolveRun(entry.request) : project.memory.repeatRequest(for: entry)
                 HStack(spacing: 8) {
                     outcomeIcon(entry.outcome)
-                    Text(entry.displayCommand)
+                    Text(project.memory.historyTitle(for: entry))
                         .font(.system(.body, design: .monospaced))
                         .lineLimit(1)
                         .truncationMode(.middle)
@@ -461,15 +461,14 @@ struct RunHistoryView: View {
                         .foregroundStyle(.secondary)
                         .frame(minWidth: 36, alignment: .trailing)
                     Button {
-                        // Секретные значения в истории не хранятся: берём текущие из параметров цели.
-                        let request = entry.repeatRequest(current: project.parameters(for: entry.request.primaryTarget))
-                        project.run(request, focusInput: true)
+                        if let request { project.run(request, focusInput: true) }
                     } label: {
                         Label(L("Повторить"), systemImage: "arrow.clockwise")
                             .labelStyle(.iconOnly)
                     }
                     .buttonStyle(.borderless)
-                    .help(L("Запустить снова: %@", entry.displayCommand))
+                    .disabled(request == nil)
+                    .help(request == nil ? L("Исходная команда изменена или удалена") : L("Запустить снова: %@", entry.displayCommand))
                 }
                 .accessibilityElement(children: .combine)
             }
@@ -501,13 +500,15 @@ struct RunHistoryView: View {
     }
 }
 
-/// Предложение разрешить make прочитать файл, чтобы увидеть цели из include-файлов.
+/// Разрешение на чтение вычисляемых целей и подключённых файлов.
 struct TrustBanner: View {
     @ObservedObject var project: MakefileProject
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Label(L("Часть целей может быть в подключённых файлах"), systemImage: "questionmark.folder")
+            Label(project.includes.isEmpty ? L("Имена целей могут вычисляться при чтении Makefile")
+                                           : L("Часть целей может быть в подключённых файлах"),
+                  systemImage: "questionmark.folder")
                 .font(.headline)
             Text(L("Чтобы их показать, нужно, чтобы make прочитал Makefile. При этом выполняются команды $(shell …) и правила, пересобирающие подключаемые файлы. Разрешайте это только для Makefile, которому доверяете. Доверие запоминается для этого пути: если файл потом изменится (git pull, другая ветка), make прочитает уже новую версию. Отозвать доверие можно в настройках."))
                 .font(.callout)

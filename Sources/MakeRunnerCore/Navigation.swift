@@ -85,8 +85,10 @@ public enum MakeVariableEvaluator {
 
     /// Аргументы make после `-f основной`. `-n`: рецепты не выполняются (если Makefile навешивает
     /// зависимости на `$(MAKECMDGOALS)`, они не соберутся), а `$(info …)` при раскрытии рецепта печатается.
-    public static func arguments(printer: URL) -> [String] {
-        ["-n", "-s", "--no-print-directory", "-f", printer.path, target]
+    public static func arguments(printer: URL, variables: [VariableOverride] = []) -> [String] {
+        // Только переопределения, без запуска исходной цели и её зависимостей.
+        let overrides = RunRequest(targets: [], variables: variables).makeArguments
+        return ["-n", "-s", "--no-print-directory", "-f", printer.path] + overrides + [target]
     }
 
     /// Значение из вывода make или nil, если служебной строки нет.
@@ -97,7 +99,8 @@ public enum MakeVariableEvaluator {
     }
 
     /// Вычисляет значение (до 10 секунд).
-    public static func evaluate(_ name: String, makefile: URL) async -> Result<String, Error> {
+    public static func evaluate(_ name: String, makefile: URL,
+                                variables: [VariableOverride] = []) async -> Result<String, Error> {
         guard let printer = printerMakefile(for: name) else {
             return .failure(NSError(domain: "MakeRunner", code: 1,
                                     userInfo: [NSLocalizedDescriptionKey: L("Неверное имя переменной")]))
@@ -107,7 +110,8 @@ public enum MakeVariableEvaluator {
         defer { try? FileManager.default.removeItem(at: printerURL) }
         do {
             try printer.write(to: printerURL, atomically: true, encoding: .utf8)
-            let r = try await ProcessRunner.make(arguments(printer: printerURL), makefile: makefile, timeout: 10)
+            let args = arguments(printer: printerURL, variables: variables)
+            let r = try await ProcessRunner.make(args, makefile: makefile, timeout: 10)
             if r.timedOut {
                 return .failure(NSError(domain: "MakeRunner", code: 2,
                                         userInfo: [NSLocalizedDescriptionKey: L("make не ответил за 10 секунд")]))

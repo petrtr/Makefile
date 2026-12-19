@@ -28,10 +28,15 @@ final class AppStore: ObservableObject {
     private let openKey = "openMakefiles"
     private let selectedKey = "selectedMakefile"
 
-    init() {
+    /// Изолированная сессия не открывает файлы из настроек и не сохраняет изменения.
+    let defaults: UserDefaults?
+
+    init(restoreSession: Bool = true) {
+        defaults = restoreSession ? .standard : nil
+        guard let defaults else { return }
         RunSession.activityChanged = { RunNotifier.updateDockBadge() }
-        trustedPaths = UserDefaults.standard.stringArray(forKey: Self.trustedKey) ?? []
-        let paths = UserDefaults.standard.stringArray(forKey: recentKey) ?? []
+        trustedPaths = defaults.stringArray(forKey: Self.trustedKey) ?? []
+        let paths = defaults.stringArray(forKey: recentKey) ?? []
         recent = paths.map { URL(fileURLWithPath: $0) }
             .filter { FileManager.default.fileExists(atPath: $0.path) }
         restoreOpenProjects()
@@ -44,7 +49,7 @@ final class AppStore: ObservableObject {
     /// Открывает файлы, которые были открыты при прошлом выходе. Пропавшие пропускает, но файлы
     /// с отключённого диска (/Volumes/…) оставляет в списке.
     private func restoreOpenProjects() {
-        let paths = UserDefaults.standard.stringArray(forKey: openKey) ?? []
+        let paths = defaults?.stringArray(forKey: openKey) ?? []
         unavailableOpenPaths = paths.filter { !FileManager.default.fileExists(atPath: $0) && Self.isOnUnmountedVolume($0) }
         for path in paths where FileManager.default.fileExists(atPath: path) {
             let url = URL(fileURLWithPath: path)
@@ -53,7 +58,7 @@ final class AppStore: ObservableObject {
             projects.append(project)
             Task { await project.reload() }
         }
-        let selected = UserDefaults.standard.string(forKey: selectedKey)
+        let selected = defaults?.string(forKey: selectedKey)
         selectedProjectID = projects.first { $0.url.path == selected }?.id ?? projects.last?.id
     }
 
@@ -67,8 +72,8 @@ final class AppStore: ObservableObject {
     /// Запоминает открытые файлы и выбранный, чтобы открыть их при следующем запуске.
     private func saveOpenProjects() {
         let open = projects.map(\.url.path)
-        UserDefaults.standard.set(open + unavailableOpenPaths.filter { !open.contains($0) }, forKey: openKey)
-        UserDefaults.standard.set(selectedProject?.url.path, forKey: selectedKey)
+        defaults?.set(open + unavailableOpenPaths.filter { !open.contains($0) }, forKey: openKey)
+        defaults?.set(selectedProject?.url.path, forKey: selectedKey)
     }
 
     // MARK: - Доверие
@@ -80,20 +85,20 @@ final class AppStore: ObservableObject {
     func trust(_ url: URL) {
         guard !trustedPaths.contains(url.path) else { return }
         trustedPaths.append(url.path)
-        UserDefaults.standard.set(trustedPaths, forKey: Self.trustedKey)
+        defaults?.set(trustedPaths, forKey: Self.trustedKey)
     }
 
     /// Отзывает доверие к одному файлу; если он открыт, make для него больше не запускается.
     func untrust(_ path: String) {
         trustedPaths.removeAll { $0 == path }
-        UserDefaults.standard.set(trustedPaths, forKey: Self.trustedKey)
+        defaults?.set(trustedPaths, forKey: Self.trustedKey)
         projects.filter { $0.url.path == path }.forEach { $0.revokeTrust() }
     }
 
     /// Забывает все доверенные файлы, в том числе у открытых: make -p для них больше не запускается.
     func resetTrust() {
         trustedPaths = []
-        UserDefaults.standard.removeObject(forKey: Self.trustedKey)
+        defaults?.removeObject(forKey: Self.trustedKey)
         projects.forEach { $0.revokeTrust() }
     }
 
@@ -107,7 +112,7 @@ final class AppStore: ObservableObject {
         guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir) else {
             showError(L("Файл не найден"), L("%@ не существует или был перемещён.", url.path))
             recent.removeAll { $0 == url }
-            UserDefaults.standard.set(recent.map(\.path), forKey: recentKey)
+            defaults?.set(recent.map(\.path), forKey: recentKey)
             return
         }
         if isDir.boolValue {
@@ -132,7 +137,7 @@ final class AppStore: ObservableObject {
         }
         remember(url)
         saveOpenProjects()
-        NSDocumentController.shared.noteNewRecentDocumentURL(url)
+        if defaults != nil { NSDocumentController.shared.noteNewRecentDocumentURL(url) }
     }
 
     /// Закрывает Makefile; если в нём идут запуски — спрашивает.
@@ -174,6 +179,6 @@ final class AppStore: ObservableObject {
         recent.removeAll { $0 == url }
         recent.insert(url, at: 0)
         recent = Array(recent.prefix(10))
-        UserDefaults.standard.set(recent.map(\.path), forKey: recentKey)
+        defaults?.set(recent.map(\.path), forKey: recentKey)
     }
 }

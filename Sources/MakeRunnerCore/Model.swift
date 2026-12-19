@@ -63,6 +63,17 @@ public struct MakeVariable: Identifiable, Hashable {
 }
 
 public struct ParsedMakefile {
+    /// У цели может быть отдельное правило в каждой ветке условия. Строка рецепта
+    /// из базы make позволяет выбрать объявление и описание активного правила.
+    struct Rule {
+        let line: Int
+        let description: String?
+        let section: String?
+    }
+
+    typealias Rules = [String: [Rule]]
+    var rules = Rules()
+
     public var targets: [MakeTarget] = []
     public var variables: [MakeVariable] = []
     /// Цель, которая выполнится при запуске `make` без аргументов.
