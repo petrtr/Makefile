@@ -12,6 +12,8 @@ struct RunConsoleView: View {
     @State private var revealSecret = false
     /// Доступ к окну вывода для кнопки поиска.
     @State private var output = OutputController()
+    /// Только что скопировали вывод: кнопка ненадолго показывает галочку.
+    @State private var justCopied = false
     @FocusState private var inputFocused: Bool
     /// Когда поле ответа последний раз потеряло фокус: при замене поля на поле пароля (и обратно)
     /// SwiftUI создаёт его заново, и фокус надо вернуть.
@@ -106,12 +108,16 @@ struct RunConsoleView: View {
             }
             .help(L("Поиск по выводу (⌘F). Повторный щелчок скрывает поиск"))
 
+            Button {
+                copyOutput()
+            } label: {
+                Label(L("Скопировать вывод"), systemImage: justCopied ? "checkmark" : "doc.on.doc")
+                    .labelStyle(.iconOnly)
+            }
+            .help(justCopied ? L("Вывод скопирован") : L("Скопировать весь вывод в буфер обмена"))
+
             Menu {
-                Button(L("Скопировать вывод")) {
-                    let pb = NSPasteboard.general
-                    pb.clearContents()
-                    pb.setString(session.plainText, forType: .string)
-                }
+                Button(L("Скопировать вывод")) { copyOutput() }
                 Button(L("Сохранить вывод…")) { saveOutput() }
                 Button(L("Очистить вывод")) { session.output.clear() }
                 Divider()
@@ -127,6 +133,15 @@ struct RunConsoleView: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
+    }
+
+    /// Кладёт весь вывод запуска в буфер обмена (без цветов и escape-последовательностей).
+    private func copyOutput() {
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        pb.setString(session.plainText, forType: .string)
+        justCopied = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { justCopied = false }
     }
 
     /// Сохраняет вывод запуска в текстовый файл.

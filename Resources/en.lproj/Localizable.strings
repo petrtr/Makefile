@@ -91,6 +91,8 @@
 "Поиск по выводу" = "Find in Output";
 "Поиск по выводу (⌘F). Повторный щелчок скрывает поиск" = "Find in output (⌘F). Click again to hide the search";
 "Скопировать вывод" = "Copy Output";
+"Скопировать весь вывод в буфер обмена" = "Copy the whole output to the clipboard";
+"Вывод скопирован" = "Output copied";
 "Сохранить вывод…" = "Save Output…";
 "Очистить вывод" = "Clear Output";
 "Убрать завершённые запуски" = "Remove Finished Runs";
