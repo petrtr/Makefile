@@ -146,8 +146,11 @@ final class CommandTests: XCTestCase {
         XCTAssertTrue(memory.needsConfirmation(for: repeated))
         XCTAssertEqual(repeated.value(for: "TOKEN"), "current canary")
         let copied = project.shellCommand(for: repeated)
+        // На свежем Intel-раннере первый запуск make может занять больше пяти секунд.
         let result = try await ProcessRunner.run(executable: "/bin/sh", arguments: ["-c", copied],
-                                                 directory: nil, environment: ["PATH": "/bin:/usr/bin"], timeout: 5)
+                                                 directory: nil, environment: ["PATH": "/bin:/usr/bin"], timeout: 15)
+        XCTAssertFalse(result.timedOut, "Истекло время выполнения скопированной команды. \(result.stderr)")
+        XCTAssertEqual(result.status, 0, result.stderr)
         XCTAssertEqual(result.stdout, "current canary\n")
         project.setNeedsConfirmation(false, for: r.primaryTarget)
         XCTAssertFalse(project.memory.needsConfirmation(for: repeated))
