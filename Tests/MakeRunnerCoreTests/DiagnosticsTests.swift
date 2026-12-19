@@ -67,6 +67,17 @@ final class DiagnosticsTests: XCTestCase {
         XCTAssertEqual(index.warningCount, 0)
     }
 
+    func testIndexFinalizesUnterminatedLineOnlyOnce() {
+        var index = DiagnosticIndex()
+        let text = "warning: earlier\nerror: final" as NSString
+        XCTAssertTrue(index.update(with: text))
+        XCTAssertEqual(index.errorCount, 0)
+        XCTAssertTrue(index.update(with: text, endOfFile: true))
+        XCTAssertEqual(index.scannedEnd, text.length)
+        XCTAssertFalse(index.update(with: text, endOfFile: true))
+        XCTAssertEqual(index.items.map { text.substring(with: $0.range) }, ["warning: earlier", "error: final"])
+    }
+
     func testIndexTrimHeadShiftsRangesAndSelection() {
         var index = DiagnosticIndex()
         let text = NSMutableString(string: "x: error: one\ny: warning: two\nz: error: three\n")

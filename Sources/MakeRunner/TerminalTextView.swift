@@ -112,14 +112,7 @@ struct OutputTextView: NSViewRepresentable {
         if c.applied < output.opsEnd {
             if let ops = output.ops(since: c.applied) {
                 storage.beginEditing()
-                for op in ops {
-                    switch op {
-                    case let .append(text): storage.append(text)
-                    case let .deleteBack(n): storage.deleteLastCharacters(n)
-                    case .clearLine: storage.clearCurrentLine()
-                    case let .trimHead(n): storage.deleteCharacters(in: NSRange(location: 0, length: min(n, storage.length)))
-                    }
-                }
+                for op in ops { op.apply(to: storage) }
                 storage.endEditing()
                 c.applied = output.opsEnd
             } else {

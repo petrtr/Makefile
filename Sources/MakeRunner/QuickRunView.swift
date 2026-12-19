@@ -14,7 +14,7 @@ struct QuickRunView: View {
     /// Перехват ↑ и ↓: в поле ввода они иначе двигали бы курсор.
     @State private var keyMonitor: Any?
 
-    private struct Item: Identifiable {
+    struct Item: Identifiable {
         let id: String
         let request: RunRequest
         let title: String
@@ -23,7 +23,10 @@ struct QuickRunView: View {
         var commandID: UUID?
     }
 
-    private var items: [Item] {
+    private var items: [Item] { Self.items(for: query, in: project) }
+
+    @MainActor
+    static func items(for query: String, in project: MakefileProject) -> [Item] {
         let names = project.targets.map(\.name)
         let words = query.split(separator: " ").map(String.init)
         // Несколько имён: первые уже набраны полностью, последнее подбирается по мере ввода.
@@ -43,15 +46,19 @@ struct QuickRunView: View {
         let ordered = words.isEmpty
             ? project.memory.favorites.filter(names.contains) + names.filter { !project.isFavorite($0) }
             : FuzzyMatcher.filter(words[0], names)
-        // Свои команды — первыми: их добавляют как раз для частого запуска.
+        // Точное имя цели важнее совпадения по фрагменту своей команды.
         let commands = project.customCommands.filter { $0.isRunnable && $0.matches(words.first ?? "") }.map {
-            Item(id: "cmd:" + $0.id.uuidString, request: $0.request, title: $0.title, subtitle: $0.command,
+            Item(id: "cmd:" + $0.id.uuidString, request: project.memory.request(for: $0), title: $0.title, subtitle: $0.command,
                  commandID: $0.id)
         }
-        return commands + ordered.prefix(30).map { name in
+        func targetItem(_ name: String) -> Item {
             Item(id: name, request: project.parameters(for: name), title: name,
                  subtitle: project.target(named: name)?.description)
         }
+        if let exact = words.first, names.contains(exact) {
+            return [targetItem(exact)] + commands + ordered.filter { $0 != exact }.prefix(29).map(targetItem)
+        }
+        return commands + ordered.prefix(30).map(targetItem)
     }
 
     var body: some View {
@@ -127,7 +134,7 @@ struct QuickRunView: View {
                 Text(item.title)
                     .font(.system(.body, design: .monospaced).weight(.medium))
                 if item.request.hasOptions {
-                    Text(item.request.displayCommand)
+                    Text(item.request.redactingSecrets.displayCommand)
                         .font(.system(.caption, design: .monospaced))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)

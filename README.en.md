@@ -21,7 +21,8 @@ Included files and trust:
 - targets from `include`d files are known only to make itself (`make -prq :`). Reading a Makefile makes
   make run `$(shell ...)` and possibly rebuild included files, that is, run their recipes;
 - so this has to be allowed per Makefile with "Trust and Load". Without it, only targets from the file's own
-  text are shown. Trust is tied to the path: if the file changes later (git pull, another branch), make reads
+  text are shown. If the list is empty, the overview also offers this option for computed target names.
+  Trust is tied to the path. If the file changes later (git pull, another branch), make reads
   the new version. Trusted files are listed in Settings, where trust can be revoked;
 - targets in a conditional branch that is not taken right now (`ifdef CI`) are grayed out for a trusted file;
 - "Show commands" (`make -n`) asks for trust first on an untrusted file, and running a target always reads the
@@ -53,13 +54,15 @@ Parameters, history and favorites:
 - the last 50 runs of each Makefile in its overview, with result, time, duration and "Repeat". Parameters
   and history are stored in the app's settings as plain text, but values of variables like `TOKEN`,
   `PASSWORD`, `SECRET` and `KEY` (including `authToken`, `DBPASSWORD`) are not saved in the history
-  and show as `•••` in notifications and saved logs;
+  and are masked in notifications and saved logs. Check logs before sharing, since programs can print
+  other secrets. Explicitly copying commands or console text puts the original text on the clipboard;
 - favorite targets at the top of the list.
 
 
 Custom commands and terminal:
 - the "+" button above the target list adds a custom shell command, for example
-  `make check 2>&1 | grep -E "error:|failed|BUILD" | tail -30`. A Makefile's commands are listed under
+  `/bin/zsh -f -c 'make test 2>&1 | tail -50; exit $pipestatus[1]'`. This preserves make's exit code
+  even when tail succeeds. A Makefile's commands are listed under
   "Custom Commands" at the top of the list and run like targets: double-click, ⌘↩, ⌘K, output in the panel,
   history, Stop and Run Again. They run in the Makefile's folder with your shell (zsh/bash), as in Terminal.
   Right-click a target → "Create Custom Command from Target" fills in `make target` with its parameters;
@@ -71,11 +74,17 @@ Custom commands and terminal:
   in the Makefile's folder. Choose the terminal (Terminal, iTerm, Ghostty, Warp, kitty, WezTerm) in Settings;
   File → Show in Finder reveals the Makefile itself.
 
+Commands created from a target inherit its confirmation setting. Secret overrides use shell positional
+parameters populated from the target's current settings at launch. Manually entered command text is
+saved as plain text. History references a specific version of a command. Editing the script or deleting
+the command disables replay of that version.
+
 Faster:
 - Quick Run with ⌘K: type part of a target name ("dpl" finds `deploy`), pick with ↑ ↓ and press Enter;
   several names separated by spaces (`clean build`) run together;
 - `file:line` in the output (compiler, make and test errors) is a link that opens the file at that line;
-- for a trusted Makefile, "Evaluate" in the run parameters shows a variable's final value as make sees it.
+- for a trusted Makefile, "Evaluate" uses includes, variable expansion and the target's run overrides.
+  It runs a helper target, so target-specific variables and values based on `MAKECMDGOALS` may differ.
 
 The interface is in English or Russian, following the system language.
 
@@ -113,7 +122,8 @@ make notarize SIGN_ID="Developer ID Application: Name (TEAMID)"    # needs NOTAR
 ```
 
 The code has two modules: `MakeRunnerCore` (Makefile and `make -p` parsing, terminal output parsing,
-processes; covered by `swift test`) and `MakeRunner` (the app).
+processes) and `MakeRunner` (the app). `make test` covers the core and the application model, including
+real make invocations, file watching, trust revocation, command history and pseudo-terminal output.
 
 Interface strings are written in Russian through `L("…")`; the Russian text is the key and the English
 translation lives in `Resources/en.lproj/Localizable.strings`. `LocalizationTests` fails if a Russian string

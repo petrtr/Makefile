@@ -105,19 +105,23 @@ public struct DiagnosticIndex {
         if let c = current { current = c >= dropped ? c - dropped : nil }
     }
 
-    /// Проверяет строки, законченные после прошлого вызова. Возвращает true, если список изменился.
+    /// Проверяет новые законченные строки. В конце потока учитывает и строку без завершающего перевода.
     @discardableResult
-    public mutating func update(with text: NSString) -> Bool {
+    public mutating func update(with text: NSString, endOfFile: Bool = false) -> Bool {
         var changed = false
         if scannedEnd > text.length {
             // Вывод стал короче проверенного (стёрли через перевод строки): проверяем заново.
             changed = !items.isEmpty
             reset()
         }
-        let tail = NSRange(location: scannedEnd, length: text.length - scannedEnd)
-        let lastNewline = text.range(of: "\n", options: .backwards, range: tail)
-        guard lastNewline.location != NSNotFound else { return changed }
-        let end = NSMaxRange(lastNewline)
+        guard text.length > scannedEnd else { return changed }
+        var end = text.length
+        if !endOfFile {
+            let tail = NSRange(location: scannedEnd, length: text.length - scannedEnd)
+            let lastNewline = text.range(of: "\n", options: .backwards, range: tail)
+            guard lastNewline.location != NSNotFound else { return changed }
+            end = NSMaxRange(lastNewline)
+        }
         let found = DiagnosticIndex.trimmed(
             DiagnosticDetector.diagnostics(in: text, range: NSRange(location: scannedEnd, length: end - scannedEnd)), in: text)
         scannedEnd = end

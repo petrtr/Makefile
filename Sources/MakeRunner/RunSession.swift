@@ -10,14 +10,32 @@ final class RunOutput: ObservableObject {
         case append(NSAttributedString)
         case deleteBack(Int)
         case clearLine
+        /// Начало ссылки могло прийти в предыдущей порции. Смещение — от конца вывода в UTF-16.
+        case link(URL, fromEnd: Int, length: Int)
         /// Обрезать столько символов с начала (ограничение истории).
         case trimHead(Int)
+
+        /// Журнал и текстовое поле должны применять изменения одинаково.
+        func apply(to text: NSMutableAttributedString) {
+            switch self {
+            case let .append(chunk): text.append(chunk)
+            case let .deleteBack(n): text.deleteLastCharacters(n)
+            case .clearLine: text.clearCurrentLine()
+            case let .link(url, fromEnd, length):
+                // Пока искали файл, пользователь мог очистить вывод.
+                guard fromEnd <= text.length else { return }
+                let range = NSRange(location: text.length - fromEnd, length: length)
+                text.addAttribute(.link, value: url, range: range)
+            case let .trimHead(n): text.deleteCharacters(in: NSRange(location: 0, length: min(n, text.length)))
+            }
+        }
     }
 
     /// Растёт при каждом изменении.
     @Published private(set) var version = 0
     /// Весь показываемый вывод (с ограничением длины).
     let transcript = NSMutableAttributedString()
+    fileprivate var onClear: (() -> Void)?
 
     private var ops: [Op] = []
     /// Абсолютный номер `ops[0]`: старые изменения выбрасываются, окно тогда берёт `transcript` целиком.
@@ -69,6 +87,7 @@ final class RunOutput: ObservableObject {
 
     /// Стирает показанный вывод (сам запуск продолжается). Только на главном потоке.
     func clear() {
+        onClear?()
         transcript.setAttributedString(NSAttributedString())
         // Окно отстанет от журнала изменений и возьмёт пустой текст целиком.
         opsBase = opsEnd + 1
@@ -78,21 +97,10 @@ final class RunOutput: ObservableObject {
     }
 
     /// Применяет разобранный вывод. Только на главном потоке.
-    func apply(_ segments: [AnsiParser.Segment]) {
-        guard !segments.isEmpty else { return }
-        for segment in segments {
-            switch segment {
-            case let .text(text):
-                transcript.append(text)
-                ops.append(.append(text))
-            case let .backspace(n):
-                transcript.deleteLastCharacters(n)
-                ops.append(.deleteBack(n))
-            case .clearLine:
-                transcript.clearCurrentLine()
-                ops.append(.clearLine)
-            }
-        }
+    func apply(_ changes: [Op], endOfFile: Bool) {
+        guard !changes.isEmpty || endOfFile else { return }
+        for change in changes { change.apply(to: transcript) }
+        ops.append(contentsOf: changes)
         if transcript.length > Self.maxLength {
             let ns = transcript.string as NSString
             var cut = transcript.length - Self.maxLength * 3 / 4
@@ -102,7 +110,7 @@ final class RunOutput: ObservableObject {
             ops.append(.trimHead(cut))
             diagnostics.trimHead(cut)
         }
-        diagnostics.update(with: transcript.mutableString)
+        diagnostics.update(with: transcript.mutableString, endOfFile: endOfFile)
         if ops.count > 4000 {
             let drop = ops.count - 1000
             ops.removeFirst(drop)
@@ -127,16 +135,45 @@ final class FileLinker {
         self.baseDirectory = baseDirectory
     }
 
-    func link(_ text: NSAttributedString) -> NSAttributedString {
-        let refs = FileReferenceFinder.references(in: text.string)
-        guard !refs.isEmpty else { return text }
-        let result = NSMutableAttributedString(attributedString: text)
-        for ref in refs {
-            let url = FileReferenceFinder.resolve(ref.path, relativeTo: baseDirectory)
-            if exists(url.path), let link = RunOutput.link(path: url.path, line: ref.line) {
-                result.addAttribute(.link, value: link, range: ref.range)
+    /// Незаконченная строка нужна только для поиска ссылок. Сам текст, включая приглашения
+    /// к вводу без перевода строки, сразу отдаём окну в исходном оформлении.
+    private var pending = ""
+
+    func discardPending() { pending = "" }
+
+    private var lastLineStart: String.Index {
+        pending.lastIndex(of: "\n").map { pending.index(after: $0) } ?? pending.startIndex
+    }
+
+    func operations(for segments: [AnsiParser.Segment], endOfFile: Bool) -> [RunOutput.Op] {
+        var result: [RunOutput.Op] = []
+        var hasNewline = false
+        for segment in segments {
+            switch segment {
+            case let .text(text):
+                result.append(.append(text))
+                pending.append(text.string)
+                if text.string.contains("\n") { hasNewline = true }
+            case let .backspace(count):
+                result.append(.deleteBack(count))
+                for _ in 0..<count where !pending.isEmpty { pending.removeLast() }
+            case .clearLine:
+                result.append(.clearLine)
+                pending.removeSubrange(lastLineStart...)
             }
         }
+        // У потока без переводов строк ограничиваем и буфер поиска, как сам журнал.
+        let flush = endOfFile || pending.utf8.count > RunOutput.maxLength
+        guard flush || hasNewline else { return result }
+        let end = flush ? pending.endIndex : lastLineStart
+        let length = pending.utf16.count
+        for ref in FileReferenceFinder.references(in: String(pending[..<end])) {
+            let url = FileReferenceFinder.resolve(ref.path, relativeTo: baseDirectory)
+            if exists(url.path), let link = RunOutput.link(path: url.path, line: ref.line) {
+                result.append(.link(link, fromEnd: length - ref.range.location, length: ref.range.length))
+            }
+        }
+        pending = String(pending[end...])
         return result
     }
 
@@ -226,7 +263,7 @@ final class RunSession: ObservableObject, Identifiable, @unchecked Sendable {
 
     // Данные, которые фоновое чтение передаёт главному потоку (под замком).
     private let lock = NSLock()
-    private var incoming: [AnsiParser.Segment] = []
+    private var incoming: [RunOutput.Op] = []
     private var incomingEOF = false
     private var flushScheduled = false
     // Только для фонового чтения.
@@ -238,6 +275,10 @@ final class RunSession: ObservableObject, Identifiable, @unchecked Sendable {
     var commandLine: String { request.displayCommand }
     /// Команда со скрытыми значениями секретов (`API_TOKEN=•••`): для уведомлений, подсказок и журналов.
     var redactedCommandLine: String { request.redactingSecrets.displayCommand }
+    var exportTitle: String { request.isShell ? L("Своя команда") : title }
+    var exportedLog: String {
+        request.redactedOutput("$ \(redactedCommandLine)\n# \(makefile.path)\n\n" + plainText)
+    }
 
     /// Вызывается один раз, когда запуск завершился (для истории).
     var onFinish: ((RunSession) -> Void)?
@@ -248,6 +289,9 @@ final class RunSession: ObservableObject, Identifiable, @unchecked Sendable {
         self.columns = max(40, columns)
         self.output = RunOutput()
         self.linker = FileLinker(baseDirectory: makefile.deletingLastPathComponent())
+        self.output.onClear = { [readQueue, linker] in
+            readQueue.async { linker.discardPending() }
+        }
     }
 
     // MARK: - Управление
@@ -283,12 +327,12 @@ final class RunSession: ObservableObject, Identifiable, @unchecked Sendable {
 
         let pty: PTYProcess
         do {
-            if let command = request.shell {
+            if request.isShell {
                 // Своя команда — в оболочке пользователя, как если бы её набрали в Терминале в этой папке.
                 let shell = Self.commandShell(env["SHELL"])
                 pty = try PTYProcess(
                     executable: shell,
-                    arguments: [shell, "-c", command],
+                    arguments: request.shellArguments(executable: shell),
                     environment: env,
                     directory: directory,
                     columns: columns, rows: Self.terminalRows)
@@ -430,13 +474,10 @@ final class RunSession: ObservableObject, Identifiable, @unchecked Sendable {
             undecoded = tail
             segments = ansi.feed(text)
         }
-        segments = segments.map { segment in
-            if case let .text(text) = segment { return .text(linker.link(text)) }
-            return segment
-        }
+        let changes = linker.operations(for: segments, endOfFile: data.isEmpty)
 
         lock.lock()
-        incoming.append(contentsOf: segments)
+        incoming.append(contentsOf: changes)
         if data.isEmpty { incomingEOF = true }
         let schedule = !flushScheduled
         flushScheduled = true
@@ -471,14 +512,14 @@ final class RunSession: ObservableObject, Identifiable, @unchecked Sendable {
 
     private func flushIncoming() {
         lock.lock()
-        let segments = incoming
+        let changes = incoming
         incoming = []
         let eof = incomingEOF
         flushScheduled = false
         lock.unlock()
 
-        output.apply(segments)
-        if !segments.isEmpty { updatePasswordHint() }
+        output.apply(changes, endOfFile: eof)
+        if !changes.isEmpty { updatePasswordHint() }
         if eof { outputClosed = true }
         completeIfDone()
     }

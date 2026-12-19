@@ -24,13 +24,17 @@ public struct RunRequest: Codable, Hashable {
     /// `-j N`: сколько задач выполнять параллельно; nil или 1 — по одной.
     public var jobs: Int?
     /// Своя команда оболочки вместо make: `make check 2>&1 | grep error: | tail -30`.
-    /// Выполняется в папке Makefile; цели, переменные и флаги тогда не используются.
+    /// Переменные такого запроса — позиционные параметры оболочки для секретов исходной цели.
     public var shell: String?
-    /// Название своей команды: подпись запуска в списке и имя файла при сохранении вывода.
+    /// Подпись своей команды для списка запусков. Может содержать текст команды.
     public var label: String?
     /// Цель, команду которой дописали перед запуском (`make check` → `make check | tail`): запуск
     /// показывается у этой цели.
     public var baseTarget: String?
+    /// У созданной из цели команды сохраняется связь с настройками подтверждения.
+    public var sourceTarget: String?
+    /// Ссылка на конкретную редакцию своей команды для безопасного повтора из истории.
+    public var commandVersion: UUID?
 
     public init(targets: [String], variables: [VariableOverride] = [], alwaysMake: Bool = false,
                 keepGoing: Bool = false, jobs: Int? = nil) {
@@ -55,7 +59,7 @@ public struct RunRequest: Codable, Hashable {
     /// Совпадают ли запуски по существу: те же цели make или та же команда оболочки.
     /// Параметры не учитываются: идущий `make build` и `make -j4 build` — один и тот же запуск цели.
     public func sameRun(as other: RunRequest) -> Bool {
-        shell == other.shell && (isShell || targets == other.targets)
+        shell == other.shell && (isShell ? commandVersion == other.commandVersion : targets == other.targets)
     }
 
     public init(target: String) {
@@ -76,14 +80,23 @@ public struct RunRequest: Codable, Hashable {
         return result
     }
 
-    /// Аргументы make (после `-f файл`): флаги, затем переменные, затем цели.
-    public var makeArguments: [String] {
+    fileprivate var flags: [String] {
         var args: [String] = []
         if alwaysMake { args.append("-B") }
         if keepGoing { args.append("-k") }
         if let jobs, jobs > 1 { args.append("-j\(jobs)") }
-        args += effectiveVariables.map { "\($0.name)=\($0.value)" }
-        args += targets
+        return args
+    }
+
+    public var makeArguments: [String] {
+        flags + effectiveVariables.map { "\($0.name)=\($0.value)" } + targets
+    }
+
+    /// Передаём значения отдельно от программы оболочки. Первый аргумент после текста — $0.
+    public func shellArguments(executable: String) -> [String] {
+        guard let shell else { return [] }
+        var args = [executable, "-c", shell]
+        if !variables.isEmpty { args += [executable] + variables.map(\.value) }
         return args
     }
 
@@ -147,12 +160,44 @@ public struct RunRequest: Codable, Hashable {
     /// Тот же запрос, но значения секретных переменных заменены на «•••»: для уведомлений и журналов.
     public var redactingSecrets: RunRequest {
         var shown = self
+        if isShell {
+            // Произвольный скрипт может содержать пароли в любом месте, в том числе в подписи.
+            shown.shell = L("Своя команда")
+            shown.label = nil
+        }
         for i in shown.variables.indices
         where Self.isSecretVariable(shown.variables[i].name) && !shown.variables[i].value.isEmpty {
             shown.variables[i].value = "•••"
         }
         return shown
     }
+
+    /// Экспортируем также вывод make, который может повторять значения параметров.
+    public func redactedOutput(_ text: String) -> String {
+        var values = Set<String>()
+        for v in variables where Self.isSecretVariable(v.name) && !v.value.isEmpty {
+            values.insert(v.value)
+            values.insert(v.value.replacingOccurrences(of: "\n", with: "\r\n"))
+        }
+        // Вручную написанные команды и шаблоны старых версий могут содержать
+        // присваивания прямо в тексте. Распознаём простые литералы без вызова оболочки.
+        if let shell {
+            let script = shell as NSString
+            for match in Self.assignment.matches(in: shell, range: NSRange(location: 0, length: script.length)) {
+                guard Self.isSecretVariable(script.substring(with: match.range(at: 2))) else { continue }
+                for i in 3..<match.numberOfRanges where match.range(at: i).length > 0 {
+                    let literal = script.substring(with: match.range(at: i))
+                    if !literal.hasPrefix("$") { values.insert(literal) }
+                }
+            }
+        }
+        return values.sorted { $0.utf8.count > $1.utf8.count }.reduce(text) {
+            $0.replacingOccurrences(of: $1, with: "•••")
+        }
+    }
+
+    private static let assignment = try! NSRegularExpression(
+        pattern: #"(?:^|[\s;|&])(['"])?([\w.-]+)=(?:([^\n]*?)\1|'([^']*)'|"([^"]*)"|([^\s;|&'"]+))"#)
 
     /// Имя переменной, которое make поймёт в `NAME=value` из командной строки.
     /// make разрешает в именах почти всё (`image-tag`, `app.name`, `ПОРТ`), поэтому отсекаем только то,
@@ -170,7 +215,7 @@ public struct RunRequest: Codable, Hashable {
     private static let forbiddenInName = CharacterSet(charactersIn: "=:#$(){}\\")
 
     private enum CodingKeys: String, CodingKey {
-        case targets, variables, alwaysMake, keepGoing, jobs, shell, label, baseTarget
+        case targets, variables, alwaysMake, keepGoing, jobs, shell, label, baseTarget, sourceTarget, commandVersion
     }
 
     /// Каждое поле необязательно: новое поле в будущей версии не сделает сохранённые параметры нечитаемыми.
@@ -184,6 +229,8 @@ public struct RunRequest: Codable, Hashable {
         shell = try c.decodeIfPresent(String.self, forKey: .shell)
         label = try c.decodeIfPresent(String.self, forKey: .label)
         baseTarget = try c.decodeIfPresent(String.self, forKey: .baseTarget)
+        sourceTarget = try c.decodeIfPresent(String.self, forKey: .sourceTarget)
+        commandVersion = try c.decodeIfPresent(UUID.self, forKey: .commandVersion)
     }
 }
 
@@ -243,6 +290,12 @@ public struct RunHistoryEntry: Codable, Hashable, Identifiable {
     public init(id: UUID = UUID(), request: RunRequest, startedAt: Date, duration: TimeInterval, outcome: Outcome) {
         self.id = id
         var stored = request
+        if stored.isShell {
+            // Текст и подпись остаются только в списке своих команд, в истории — ссылка на версию.
+            stored.shell = ""
+            stored.label = nil
+            stored.variables = []
+        }
         var redacted: [String] = []
         for i in stored.variables.indices where RunRequest.isSecretVariable(stored.variables[i].name)
             && !stored.variables[i].value.isEmpty {
@@ -270,6 +323,7 @@ public struct RunHistoryEntry: Codable, Hashable, Identifiable {
 
     /// Команда для показа: вместо несохранённых значений — «•••».
     public var displayCommand: String {
+        if request.isShell { return L("Своя команда") }
         var shown = request
         for i in shown.variables.indices where redactedVariables?.contains(shown.variables[i].name) == true {
             shown.variables[i].value = "•••"
@@ -295,11 +349,55 @@ public struct CustomCommand: Codable, Hashable, Identifiable {
     public var id: UUID
     public var name: String
     public var command: String
+    public private(set) var sourceTarget: String?
+    public private(set) var secretNames: [String]?
+    private var revision: UUID?
+    public var version: UUID { revision ?? id }
 
     public init(id: UUID = UUID(), name: String, command: String) {
         self.id = id
         self.name = name
         self.command = command
+    }
+
+    /// Сохраняет параметры цели, заменяя секреты ссылками на позиционные параметры.
+    public init(basedOn request: RunRequest, makefile: String?) {
+        var parts = ["make"]
+        if let makefile { parts += ["-f", ShellQuote.quote(makefile)] }
+        parts += request.flags
+        var names: [String] = []
+        for v in request.effectiveVariables {
+            if RunRequest.isSecretVariable(v.name) {
+                names.append(v.name)
+                parts.append(Self.binding(v.name, position: names.count))
+            } else {
+                parts.append(ShellQuote.quote("\(v.name)=\(v.value)"))
+            }
+        }
+        parts += request.targets.map(ShellQuote.quote)
+        self.init(name: request.primaryTarget, command: parts.joined(separator: " "))
+        sourceTarget = request.primaryTarget
+        secretNames = names
+    }
+
+    private static func binding(_ name: String, position: Int) -> String {
+        ShellQuote.quote(name + "=") + "\"${\(position)}\""
+    }
+
+    /// Правка текста может убрать одну из подстановок. Другие сохраняют свои номера.
+    public var secretBindings: [(position: Int, name: String)] {
+        (secretNames ?? []).enumerated().compactMap { i, name in
+            guard command.contains(Self.binding(name, position: i + 1)) else { return nil }
+            return (i + 1, name)
+        }
+    }
+
+    public mutating func update(name: String, command: String) {
+        self.name = name
+        if self.command != command {
+            self.command = command
+            revision = UUID()
+        }
     }
 
     /// Название для показа: если пустое — сама команда.
@@ -312,7 +410,12 @@ public struct CustomCommand: Codable, Hashable, Identifiable {
     public var isRunnable: Bool { !command.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     /// Запрос на запуск этой команды.
-    public var request: RunRequest { RunRequest(shell: command, label: title) }
+    public var request: RunRequest {
+        var result = RunRequest(shell: command, label: title)
+        result.sourceTarget = sourceTarget
+        result.commandVersion = version
+        return result
+    }
 }
 
 /// Что приложение помнит об одном Makefile: избранное, последние параметры, история, свои команды.
@@ -341,13 +444,19 @@ public struct ProjectMemory: Codable, Equatable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         favorites = try c.decodeIfPresent([String].self, forKey: .favorites) ?? []
         lastRequests = try c.decodeIfPresent([String: RunRequest].self, forKey: .lastRequests) ?? [:]
-        // Запись, которую не удалось прочитать, пропускается, а не обнуляет всю историю. Записи старых
-        // версий могли сохранить значения секретов: вычищаем их при чтении.
-        history = (try c.decodeIfPresent([Lossy<RunHistoryEntry>].self, forKey: .history) ?? [])
-            .compactMap { $0.value?.scrubbed() }
         confirmation = try c.decodeIfPresent([String: Bool].self, forKey: .confirmation) ?? [:]
         customCommands = (try c.decodeIfPresent([Lossy<CustomCommand>].self, forKey: .customCommands) ?? [])
             .compactMap(\.value)
+        // Старые записи содержали весь скрипт. До очистки привязываем только идентичную команду.
+        let entries = try c.decodeIfPresent([Lossy<RunHistoryEntry>].self, forKey: .history) ?? []
+        for var entry in entries.compactMap(\.value) {
+            if let script = entry.request.shell, !script.isEmpty, entry.request.commandVersion == nil {
+                entry.request.commandVersion = customCommands.first {
+                    $0.command == script && $0.title == entry.request.label
+                }?.version
+            }
+            history.append(entry.scrubbed())
+        }
     }
 
     /// Цели, которые что-то выкладывают или удаляют: по умолчанию перед ними спрашиваем.
@@ -368,6 +477,49 @@ public struct ProjectMemory: Codable, Equatable {
     /// Спрашивать ли перед запуском цели.
     public func needsConfirmation(_ target: String) -> Bool {
         confirmation[target] ?? Self.defaultConfirmation(for: target)
+    }
+
+    public func needsConfirmation(for request: RunRequest) -> Bool {
+        if request.isShell {
+            // Старые команды, созданные из цели, имели только её имя в подписи.
+            return (request.baseTarget ?? request.sourceTarget ?? request.label).map(needsConfirmation) ?? false
+        }
+        return request.targets.contains(where: needsConfirmation)
+    }
+
+    public func request(for command: CustomCommand) -> RunRequest {
+        var result = command.request
+        let bindings = command.secretBindings
+        if let target = command.sourceTarget, let last = bindings.last {
+            let current = request(for: target)
+            result.variables = Array(repeating: VariableOverride(name: "", value: ""), count: last.position)
+            for (position, name) in bindings {
+                result.variables[position - 1] = VariableOverride(name: name, value: current.value(for: name) ?? "")
+            }
+        }
+        return result
+    }
+
+    public func command(for request: RunRequest) -> CustomCommand? {
+        guard let version = request.commandVersion else { return nil }
+        return customCommands.first { $0.version == version && $0.isRunnable }
+    }
+
+    /// Для всех точек входа, в том числе «Ещё раз» и ⇧⌘R, разрешаем ссылки в момент запуска.
+    public func resolvingCommand(_ original: RunRequest) -> RunRequest? {
+        guard original.isShell else { return original }
+        return command(for: original).map { request(for: $0) }
+    }
+
+    public func repeatRequest(for entry: RunHistoryEntry) -> RunRequest? {
+        if entry.request.isShell { return resolvingCommand(entry.request) }
+        return entry.repeatRequest(current: request(for: entry.request.primaryTarget))
+    }
+
+    public func historyTitle(for entry: RunHistoryEntry) -> String {
+        guard let command = command(for: entry.request),
+              !command.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return entry.displayCommand }
+        return command.name
     }
 
     public mutating func setNeedsConfirmation(_ value: Bool, for target: String) {

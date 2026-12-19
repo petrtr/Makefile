@@ -270,4 +270,38 @@ final class RunRequestTests: XCTestCase {
         let old = try JSONDecoder().decode(ProjectMemory.self, from: Data(#"{"favorites":["build"]}"#.utf8))
         XCTAssertEqual(old.customCommands, [])
     }
+
+    func testLegacyShellHistoryKeepsOnlyReferenceToMatchingVersion() throws {
+        let json = #"""
+        {"customCommands":[{"id":"6F9619FF-8B86-D011-B42D-00C04FC964FF","name":"deploy","command":"make TOKEN=canary deploy"}],
+         "history":[{"id":"6F9619FF-8B86-D011-B42D-00C04FC96400","startedAt":0,"duration":1,"outcome":{"succeeded":{}},
+                     "request":{"shell":"make TOKEN=canary deploy","label":"deploy"}},
+                    {"id":"6F9619FF-8B86-D011-B42D-00C04FC96401","startedAt":0,"duration":1,"outcome":{"succeeded":{}},
+                     "request":{"shell":"make TOKEN=canary old","label":"deploy"}}]}
+        """#
+        let memory = try JSONDecoder().decode(ProjectMemory.self, from: Data(json.utf8))
+        let saved = try JSONEncoder().encode(memory.history)
+        XCTAssertFalse(String(decoding: saved, as: UTF8.self).contains("canary"))
+        let matching = try XCTUnwrap(memory.repeatRequest(for: memory.history[0]))
+        XCTAssertTrue(memory.needsConfirmation(for: matching))
+        XCTAssertNil(memory.repeatRequest(for: memory.history[1]))
+    }
+
+    func testSecretSlotsDoNotShiftWhenFirstBindingIsRemoved() {
+        var target = RunRequest(target: "build")
+        target.setValue("one", for: "TOKEN")
+        target.setValue("two ' spaces", for: "API_KEY")
+        var memory = ProjectMemory()
+        memory.setRequest(target, for: "build")
+        var command = CustomCommand(basedOn: target, makefile: "Custom rules.mk")
+        command.command = command.command.replacingOccurrences(of: #"TOKEN="${1}""#, with: "")
+        let r = memory.request(for: command)
+        XCTAssertEqual(r.shellArguments(executable: "/bin/sh").suffix(2), ["", "two ' spaces"])
+        XCTAssertEqual(r.redactedOutput("one two ' spaces"), "one •••")
+    }
+
+    func testExportHidesQuotedShellAssignments() {
+        let request = RunRequest(shell: #"make 'API_TOKEN=one two' PASSWORD="three four" PORT=42 test"#)
+        XCTAssertEqual(request.redactedOutput("one two / three four / 42"), "••• / ••• / 42")
+    }
 }

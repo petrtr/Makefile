@@ -22,12 +22,12 @@ struct CustomCommandView: View {
 
     /// Команда с несохранённой правкой: запускается именно она.
     private var edited: CustomCommand {
-        CustomCommand(id: command.id, name: name, command: project.draft(for: key) ?? command.command)
+        project.editedCommand(id: command.id) ?? command
     }
 
     private var isModified: Bool { project.draft(for: key) != nil }
 
-    private var run: RunSession? { project.latestRun(forCommand: edited) }
+    private var run: RunSession? { project.latestRun(forCommand: command) }
 
     var body: some View {
         ScrollView {
@@ -37,6 +37,11 @@ struct CustomCommandView: View {
                 DetailSection(L("Команда")) {
                     CommandDraftEditor(project: project, key: key, original: command.command,
                                        modifiedNote: L("Изменено и не сохранено: запустится эта версия. Сохраните или верните сохранённую."))
+                    if let target = command.sourceTarget, !edited.secretBindings.isEmpty {
+                        let slots = edited.secretBindings.map { "$\($0.position) = \($0.name)" }.joined(separator: ", ")
+                        Text(L("Из параметров цели %@ при запуске подставляются %@.", target, slots))
+                            .font(.caption)
+                    }
                     Text(L("Выполняется в папке %@ оболочкой %@, как в Терминале: работают конвейеры, перенаправления (2>&1), && и любые программы.", project.folder.path, shellName))
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -85,9 +90,10 @@ struct CustomCommandView: View {
         }
     }
 
-    private static let examples = [
-        "make check 2>&1 | grep -E \"error:|failed|passed at|Executed|BUILD\" | tail -30",
-        "make test 2>&1 | tail -50",
+    static let examples = [
+        // Код именно make, даже если grep не нашёл строк или tail завершился успешно.
+        #"/bin/zsh -f -c 'make check 2>&1 | grep -E "error:|failed|passed at|Executed|BUILD" | tail -30; exit $pipestatus[1]'"#,
+        #"/bin/zsh -f -c 'make test 2>&1 | tail -50; exit $pipestatus[1]'"#,
         "make clean && make build",
         "git status --short",
     ]
@@ -97,7 +103,7 @@ struct CustomCommandView: View {
     }
 
     private func start() {
-        project.run(edited.request, focusInput: true)
+        project.runCustomCommand(id: command.id)
     }
 
     // MARK: Части
@@ -131,9 +137,7 @@ struct CustomCommandView: View {
                 .disabled(!edited.isRunnable)
                 .help(L("Сохранить изменённую команду вместо прежней"))
                 Button {
-                    let text = edited.command
-                    project.setDraft(nil, for: key, original: command.command)
-                    project.addCustomCommand(name: L("%@ (копия)", command.title), command: text)
+                    project.saveDraftAsNew(for: key, name: L("%@ (копия)", command.title))
                 } label: {
                     Label(L("Сохранить как новую"), systemImage: "plus.square.on.square")
                 }
@@ -144,7 +148,7 @@ struct CustomCommandView: View {
             Button {
                 let pb = NSPasteboard.general
                 pb.clearContents()
-                pb.setString(project.shellCommand(for: edited.request), forType: .string)
+                pb.setString(project.shellCommand(for: project.memory.request(for: edited)), forType: .string)
             } label: {
                 Label(L("Скопировать"), systemImage: "doc.on.doc")
             }
