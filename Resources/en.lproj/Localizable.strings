@@ -27,7 +27,12 @@
 "Закрыть этот Makefile" = "Close this Makefile";
 "Перетащите сюда Makefile или папку проекта" = "Drop a Makefile or a project folder here";
 "Открыть Makefile…" = "Open Makefile…";
+"Новое окно" = "New Window";
 "Недавние" = "Recent";
+"↑ ↓ — выбрать, Enter — открыть" = "↑ ↓ to select, Enter to open";
+"Открыть в новом окне" = "Open in New Window";
+"Открыть недавний в новом окне" = "Open Recent in New Window";
+"Нет недавних файлов" = "No Recent Files";
 "Перечитать Makefile" = "Reload Makefile";
 "Запуск" = "Run";
 "Запустить выбранную цель" = "Run Selected Target";

@@ -5,32 +5,43 @@ import UniformTypeIdentifiers
 
 struct ContentView: View {
     @EnvironmentObject private var store: AppStore
+    @Environment(\.openWindow) private var openWindow
     @State private var isDropTargeted = false
+    let windowID: UUID
 
     var body: some View {
+        let window = store.window(windowID)
         Group {
-            if let project = store.selectedProject {
+            if let project = window.selectedProject {
                 ProjectView(project: project)
                     .id(project.id)
             } else {
-                WelcomeView()
+                WelcomeView(windowID: windowID)
             }
+        }
+        .background(WindowEvents(id: windowID, store: store))
+        .onAppear {
+            guard store.presentWindow == nil else { return }
+            store.presentWindow = { [openWindow] id in openWindow(value: id) }
+            DispatchQueue.main.async { store.restoreWindows() }
         }
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
-                if store.projects.count > 1 {
-                    Picker("Makefile", selection: $store.selectedProjectID) {
-                        ForEach(store.projects) { p in
+                if window.projects.count > 1 {
+                    Picker("Makefile", selection: Binding(
+                        get: { store.window(windowID).selectedProjectID },
+                        set: { store.select($0, in: windowID) }
+                    )) {
+                        ForEach(window.projects) { p in
                             Text(p.displayName).tag(Optional(p.id))
                         }
                     }
                     .help(L("Переключить Makefile"))
                 }
-                Button { store.showOpenPanel() } label: {
-                    Label(L("Открыть"), systemImage: "folder")
-                }
-                .help(L("Открыть Makefile (⌘O)"))
-                if let p = store.selectedProject {
+                OpenMakefileMenu(recent: store.recent,
+                                 openPanel: { store.showOpenPanel(in: windowID) },
+                                 openRecent: { store.openInNewWindow($0) })
+                if let p = window.selectedProject {
                     Button { p.openInTerminal() } label: {
                         Label(L("Терминал"), systemImage: "terminal")
                     }
@@ -42,7 +53,7 @@ struct ContentView: View {
                     Button { store.close(p) } label: {
                         Label(L("Закрыть"), systemImage: "xmark")
                     }
-                    .help(store.projects.count > 1 ? L("Закрыть этот Makefile (⌘W)") : L("Закрыть этот Makefile"))
+                    .help(window.projects.count > 1 ? L("Закрыть этот Makefile (⌘W)") : L("Закрыть этот Makefile"))
                 }
             }
         }
@@ -50,7 +61,7 @@ struct ContentView: View {
             for provider in providers {
                 _ = provider.loadObject(ofClass: URL.self) { url, _ in
                     guard let url else { return }
-                    Task { @MainActor in AppStore.shared.open(url) }
+                    Task { @MainActor in store.open(url, in: windowID) }
                 }
             }
             return true
@@ -68,8 +79,36 @@ struct ContentView: View {
 
 // MARK: - Стартовый экран
 
+/// Порядок недавних файлов может измениться из другого окна.
+struct RecentFileSelection {
+    private var url: URL?
+    private(set) var scrollRequest = 0
+
+    func selected(in files: [URL]) -> URL? {
+        if let url, files.contains(url) { return url }
+        return files.first
+    }
+
+    mutating func select(_ url: URL) {
+        self.url = url
+        // На границе списка стрелка возвращает строку в поле зрения даже после ручной прокрутки.
+        scrollRequest &+= 1
+    }
+
+    mutating func move(by offset: Int, in files: [URL]) {
+        guard !files.isEmpty else { url = nil; return }
+        let current = url.flatMap { files.firstIndex(of: $0) } ?? 0
+        select(files[min(max(0, current + offset), files.count - 1)])
+    }
+}
+
 struct WelcomeView: View {
     @EnvironmentObject private var store: AppStore
+    @State private var selection = RecentFileSelection()
+    @State private var keyMonitor: Any?
+    let windowID: UUID
+
+    private var selectedFile: URL? { selection.selected(in: store.recent) }
 
     var body: some View {
         VStack(spacing: 18) {
@@ -81,36 +120,92 @@ struct WelcomeView: View {
             Text(L("Перетащите сюда Makefile или папку проекта"))
                 .foregroundStyle(.secondary)
             // ⌘O задан в меню «Файл»: второй такой же шорткат здесь конфликтовал бы.
-            Button(L("Открыть Makefile…")) { store.showOpenPanel() }
+            Button(L("Открыть Makefile…")) { store.showOpenPanel(in: windowID) }
                 .controlSize(.large)
 
             if !store.recent.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(L("Недавние"))
-                        .font(.headline)
-                        .padding(.top, 12)
-                    ForEach(store.recent, id: \.self) { url in
-                        Button {
-                            store.open(url)
-                        } label: {
-                            HStack {
-                                Image(systemName: "doc.text")
-                                // Папка и имя файла, как в заголовке окна: два Makefile из одной папки различимы.
-                                Text("\(url.deletingLastPathComponent().lastPathComponent)/\(url.lastPathComponent)")
-                                    .fontWeight(.medium)
-                                Text(url.deletingLastPathComponent().path)
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
-                                    .truncationMode(.middle)
-                            }
+                    HStack(alignment: .firstTextBaseline) {
+                        Text(L("Недавние")).font(.headline)
+                        Spacer()
+                        Text(L("↑ ↓ — выбрать, Enter — открыть"))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.top, 12)
+                    ViewThatFits(in: .vertical) {
+                        recentFiles
+                        ScrollViewReader { proxy in
+                            ScrollView { recentFiles.padding(.trailing, 12) }
+                                .onAppear { if let selectedFile { proxy.scrollTo(selectedFile) } }
+                                .onChange(of: selection.scrollRequest) { _ in
+                                    if let selectedFile { proxy.scrollTo(selectedFile) }
+                                }
                         }
-                        .buttonStyle(.link)
                     }
                 }
                 .frame(maxWidth: 520, alignment: .leading)
+                .onAppear {
+                    selection.move(by: 0, in: store.recent)
+                    keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown, handler: handleKey)
+                }
+                .onChange(of: store.recent) { files in selection.move(by: 0, in: files) }
+                .onDisappear {
+                    if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
+                    keyMonitor = nil
+                }
             }
         }
         .padding(40)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func handleKey(_ event: NSEvent) -> NSEvent? {
+        guard let window = event.window, window === WindowEvents.Observer.window(for: windowID),
+              window.isKeyWindow, window.attachedSheet == nil,
+              event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty,
+              let selectedFile else { return event }
+        switch event.keyCode {
+        case 125: selection.move(by: 1, in: store.recent)   // ↓
+        case 126: selection.move(by: -1, in: store.recent)  // ↑
+        case 36, 76:  // Return и Enter на цифровой клавиатуре
+            if !event.isARepeat { store.open(selectedFile, in: windowID) }
+        default: return event
+        }
+        return nil
+    }
+
+    private var recentFiles: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            ForEach(store.recent, id: \.self) { url in
+                let selected = url == selectedFile
+                Button {
+                    selection.select(url)
+                    store.open(url, in: windowID)
+                } label: {
+                    HStack {
+                        Image(systemName: "doc.text")
+                            .foregroundStyle(Color.accentColor)
+                        // Папка и имя файла, как в заголовке окна: два Makefile из одной папки различимы.
+                        Text("\(url.deletingLastPathComponent().lastPathComponent)/\(url.lastPathComponent)")
+                            .fontWeight(.medium)
+                        Text(url.deletingLastPathComponent().path)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(RoundedRectangle(cornerRadius: 6)
+                        .fill(selected ? Color.accentColor.opacity(0.2) : .clear))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(selected ? .isSelected : [])
+                .id(url)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }

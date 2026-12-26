@@ -9,18 +9,28 @@ struct MakeRunnerApp: App {
 
     init() {
         LegacyDefaults.migrate()
+        NSWindow.allowsAutomaticWindowTabbing = false
     }
 
     var body: some Scene {
-        Window(AppDelegate.windowTitle, id: "main") {
-            ContentView()
+        WindowGroup(AppDelegate.windowTitle, id: "main", for: UUID.self) { $windowID in
+            ContentView(windowID: windowID)
                 .environmentObject(store)
                 .frame(minWidth: 760, minHeight: 460)
+                .handlesExternalEvents(preferring: store.activeWindowID == windowID ? ["*"] : [], allowing: ["*"])
+                .onOpenURL { url in
+                    if url.isFileURL { store.open(url, in: windowID) }
+                }
+        } defaultValue: {
+            store.activeWindowID
         }
         .commands {
             CommandGroup(replacing: .newItem) {
-                Button(L("Открыть Makefile…")) { store.showOpenPanel() }
+                Button(L("Новое окно")) { store.newWindow() }
+                    .keyboardShortcut("n")
+                Button(L("Открыть Makefile…")) { store.showOpenPanel(in: store.activeWindowID) }
                     .keyboardShortcut("o")
+                RecentMakefilesMenu(recent: store.recent) { store.openInNewWindow($0) }
             }
             CommandGroup(after: .newItem) {
                 Button(L("Перечитать Makefile")) {
@@ -32,7 +42,7 @@ struct MakeRunnerApp: App {
                 Button(L("Закрыть Makefile")) {
                     if let p = store.selectedProject { store.close(p) }
                 }
-                .keyboardShortcut(store.projects.count > 1 ? KeyboardShortcut("w") : nil)
+                .keyboardShortcut(store.activeWindow.projects.count > 1 ? KeyboardShortcut("w") : nil)
                 .disabled(store.selectedProject == nil)
                 Divider()
                 Button(L("Открыть в Терминале")) { store.selectedProject?.openInTerminal() }
@@ -84,27 +94,29 @@ struct MakeRunnerApp: App {
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     static let windowTitle = "MakeRunner"
+    @MainActor static var isTerminating = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Нужно при запуске без .app (swift run): иначе нет иконки в Dock и меню.
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
+        // После смены окна системное «Закрыть окно» иногда перехватывает ⌘W у
+        // «Закрыть Makefile». В окне с несколькими файлами сначала закрываем один.
+        NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            guard event.modifierFlags.intersection([.command, .option, .control, .shift]) == .command,
+                  event.characters?.lowercased() == "w" || event.charactersIgnoringModifiers?.lowercased() == "w"
+            else { return event }
+            let store = AppStore.shared
+            guard let window = event.window, window === WindowEvents.Observer.window(for: store.activeWindowID),
+                  window.attachedSheet == nil, store.activeWindow.projects.count > 1,
+                  let project = store.selectedProject else { return event }
+            store.close(project)
+            return nil
+        }
         // PATH из login-shell считаем заранее, чтобы первый запуск не ждал.
         DispatchQueue.global(qos: .utility).async { _ = ShellEnvironment.environment }
         // Один раз предлагаем открывать Makefile из Finder в MakeRunner (после того как окно появится).
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { FinderDefaults.offerOnce() }
-        // Файлы из командной строки (`MakeRunner path/Makefile`) AppKit сам передаёт
-        // в application(_:open:), поэтому отдельно argv не разбираем.
-    }
-
-    /// Finder: «Открыть с помощью → MakeRunner», перетаскивание на иконку, `open -a`, аргументы запуска.
-    func application(_ application: NSApplication, open urls: [URL]) {
-        Task { @MainActor in
-            urls.forEach { AppStore.shared.open($0) }
-            // При запуске «с файлом» SwiftUI может не показать окно: проверяем и показываем.
-            try? await Task.sleep(nanoseconds: 300_000_000)
-            Self.ensureMainWindow()
-        }
     }
 
     /// Выход при идущих командах — только после подтверждения.
@@ -117,7 +129,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         alert.informativeText = L("Ещё работают: %@.", names)
         alert.addButton(withTitle: L("Остановить и выйти"))
         alert.addButton(withTitle: L("Отмена"))
-        guard alert.runModal() == .alertFirstButtonReturn else { return .terminateCancel }
+        guard alert.runModal() == .alertFirstButtonReturn else {
+            let store = AppStore.shared
+            store.presentWindow?(store.activeWindowID)
+            return .terminateCancel
+        }
         // Ждём до 3 секунд, пока команды завершатся по SIGTERM, остальных добиваем SIGKILL.
         let sessions = Array(running)
         sessions.forEach { $0.beginTermination() }
@@ -137,29 +153,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        // Закрытие окон при ⌘Q не должно менять состав сохранённой сессии.
+        Self.isTerminating = true
         ProjectMemoryStore.flushPending()
         RunSession.alive.values.forEach { $0.terminateNow() }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         true
-    }
-
-    @MainActor
-    static func ensureMainWindow() {
-        if NSApp.windows.contains(where: { $0.isVisible && $0.canBecomeMain }) { return }
-        // Окно уже создано, но скрыто.
-        if let window = NSApp.windows.first(where: {
-            $0.canBecomeMain && ($0.identifier?.rawValue.hasPrefix("main") == true || $0.title == windowTitle)
-        }) {
-            window.makeKeyAndOrderFront(nil)
-            return
-        }
-        // Окна нет: просим SwiftUI открыть его через пункт меню «Окно → MakeRunner».
-        if let item = NSApp.windowsMenu?.items.first(where: { $0.title == windowTitle }),
-           let action = item.action {
-            NSApp.sendAction(action, to: item.target, from: item)
-        }
     }
 }
 

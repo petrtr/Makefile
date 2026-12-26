@@ -9,6 +9,10 @@ output, answers to prompts, and parameters.
 
 Browse:
 - open a Makefile with ⌘O, by dragging a file or folder onto the window, or with "Open With" in Finder;
+- press ⌘N or choose "File → New Window" to open the welcome screen with recent Makefiles in a new window.
+  The first file is selected. Use ↑/↓ to change the selection and Enter to open the selected file.
+- to open a recent Makefile in a new window, click the arrow next to the folder in the toolbar
+  or choose "File → Open Recent in New Window". If the file is already open, MakeRunner brings its window to the front.
 - double-click a Makefile in Finder: on first launch MakeRunner offers to open all Makefile, GNUmakefile
   and `*.mk` files (usually Xcode does). The same is in Settings (⌘,), "Double-Click in Finder";
 - targets with descriptions from `target: ## description` or the comment above the target, grouped by `##@ Section`;
@@ -43,8 +47,9 @@ Run:
 - find in output (⌘F), copy the whole output with one button, save it to a file, or clear it; past runs are in the panel's menu;
 - a notification when a long run (10 s or more) finishes while you are in another app, and the number of
   running commands on the Dock icon;
-- open Makefiles and the output panel height are restored on the next launch; with several files open,
-  ⌘W closes the current one;
+- windows, open Makefiles and the output panel height are restored on the next launch.
+  When a window contains several files, ⌘W closes the current file. If you close a window while a command
+  is running, its project stays available in the Makefile picker of another open window;
 - make runs with your shell's environment (PATH, nvm, pyenv…). Settings show where it came from and can
   reload it after you edit `.zshrc`.
 
@@ -133,6 +138,8 @@ in the code is not translated.
 
 Pushing a `vX.Y.Z` tag runs the **Release** workflow: tests, a universal build with the version from the tag,
 and a draft GitHub release with the zip, its SHA-256 and a ready Homebrew cask (`makerunner.rb`).
+To supply release notes, add `packaging/release-notes/X.Y.Z.md` before tagging the version.
+If the file is absent, GitHub generates the notes.
 Signing and notarization turn on automatically once the repository has a Developer ID certificate and Apple
 credentials in its secrets (listed at the top of `.github/workflows/release.yml`).
 

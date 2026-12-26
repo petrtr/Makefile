@@ -115,6 +115,8 @@ struct QuickRunView: View {
         .onAppear {
             focused = true
             keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+                // Монитор общий для приложения. Стрелки в соседнем окне должны дойти до него.
+                guard event.window?.sheetParent != nil, AppStore.shared.selectedProject === project else { return event }
                 switch event.keyCode {
                 case 125: moveSelection(1); return nil      // ↓
                 case 126: moveSelection(-1); return nil     // ↑

@@ -11,7 +11,8 @@ struct ProjectView: View {
     private var selection: String? { project.selection }
 
     /// Высота панели вывода; запоминается между запусками приложения.
-    @AppStorage("consoleHeight") private var consoleHeight: Double = 280
+    @SceneStorage("consoleHeight") private var consoleHeight: Double =
+        UserDefaults.standard.object(forKey: "consoleHeight") as? Double ?? 280
 
     private func clampedConsoleHeight(total: CGFloat) -> CGFloat {
         min(max(CGFloat(consoleHeight), SplitHandle.minConsole), max(SplitHandle.minConsole, total - SplitHandle.minDetail))
@@ -61,6 +62,7 @@ struct ProjectView: View {
         }
         .navigationTitle(project.displayName)
         .navigationSubtitle(project.url.deletingLastPathComponent().path)
+        .onChange(of: consoleHeight) { value in UserDefaults.standard.set(value, forKey: "consoleHeight") }
     }
 
     private struct TargetGroup: Identifiable {
